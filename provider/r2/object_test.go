@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pgo "github.com/pulumi/pulumi-go-provider"
@@ -191,15 +192,24 @@ func TestReadReportsMissingAndPresentObjects(t *testing.T) {
 	state := ObjectState{ObjectArgs: objArgs(path), ETag: "old"}
 	req := infer.ReadRequest[ObjectArgs, ObjectState]{ID: "b/k.txt", Inputs: state.ObjectArgs, State: state}
 
-	var method string
+	// SHA-256 of the empty payload: what a HEAD must declare in
+	// x-amz-content-sha256, or real R2 rejects the signature with 403.
+	const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	var method, auth, payloadHash string
 	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method = r.Method
+		method, auth, payloadHash = r.Method, r.Header.Get("Authorization"), r.Header.Get("x-amz-content-sha256")
 		w.WriteHeader(404)
 	}))
 	defer gone.Close()
 	resp, err := (Object{Endpoint: gone.URL}).Read(t.Context(), req)
 	if err != nil || resp.ID != "" || method != "HEAD" {
 		t.Fatalf("404: id=%q method=%s err=%v", resp.ID, method, err)
+	}
+	if payloadHash != emptySHA256 {
+		t.Fatalf("HEAD must sign the empty payload; x-amz-content-sha256=%q", payloadHash)
+	}
+	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AKID/") || !strings.Contains(auth, "x-amz-content-sha256") {
+		t.Fatalf("HEAD Authorization is not a SigV4 header over x-amz-content-sha256: %q", auth)
 	}
 
 	here := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
