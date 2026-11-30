@@ -183,3 +183,38 @@ func TestObjectURLEscapesTheKey(t *testing.T) {
 		}
 	}
 }
+
+// A missing object must read back as "gone" (empty ID) so refresh drops the
+// record and the next update re-uploads it; a present one reports its ETag.
+func TestReadReportsMissingAndPresentObjects(t *testing.T) {
+	path := tmpFile(t, "x")
+	state := ObjectState{ObjectArgs: objArgs(path), ETag: "old"}
+	req := infer.ReadRequest[ObjectArgs, ObjectState]{ID: "b/k.txt", Inputs: state.ObjectArgs, State: state}
+
+	var method string
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method = r.Method
+		w.WriteHeader(404)
+	}))
+	defer gone.Close()
+	resp, err := (Object{Endpoint: gone.URL}).Read(t.Context(), req)
+	if err != nil || resp.ID != "" || method != "HEAD" {
+		t.Fatalf("404: id=%q method=%s err=%v", resp.ID, method, err)
+	}
+
+	here := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"remote"`)
+		w.WriteHeader(200)
+	}))
+	defer here.Close()
+	resp, err = (Object{Endpoint: here.URL}).Read(t.Context(), req)
+	if err != nil || resp.ID != "b/k.txt" || resp.State.ETag != "remote" {
+		t.Fatalf("200: id=%q etag=%q err=%v", resp.ID, resp.State.ETag, err)
+	}
+
+	boom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(403) }))
+	defer boom.Close()
+	if _, err := (Object{Endpoint: boom.URL}).Read(t.Context(), req); err == nil {
+		t.Fatal("403 must be an error, not a silent keep/drop")
+	}
+}
