@@ -209,6 +209,24 @@ func staleDeleteFixture(t *testing.T) (ItemState, property.Map) {
 	return stale, oldInputs
 }
 
+// divergentDeleteFixture keeps state and OldInputs kubeconfig/token different so
+// tests can prove which layer Delete actually dials.
+func divergentDeleteFixture(t *testing.T) (ItemState, property.Map, string) {
+	t.Helper()
+	const (
+		stateKube = "apiVersion: v1\n# state-6443"
+		oldKube   = "apiVersion: v1\n# old-inputs-checkpoint"
+	)
+	stale := baseState(t)
+	stale.Kubeconfig = stateKube
+	stale.ConnectToken = "state-token"
+	args := baseArgs()
+	args.Kubeconfig = oldKube
+	args.ConnectToken = "old-inputs-token"
+	oldInputs := itemArgsMap(args, stale.ContentHash)
+	return stale, oldInputs, oldKube
+}
+
 // listResponse is the /v1/vaults/<v>/items?filter=title eq "..." shape.
 func listResponse(ids ...string) []any {
 	out := make([]any, 0, len(ids))
@@ -641,6 +659,48 @@ func TestDeleteCRUD(t *testing.T) {
 		}
 		if got := h.tr.LastTarget.Kubeconfig; got != envKube {
 			t.Fatalf("delete must dial with env kubeconfig; got %q want %q", got, envKube)
+		}
+	})
+
+	t.Run("delete dials OldInputs kubeconfig when it differs from state", func(t *testing.T) {
+		h := newHarness(t, nil)
+		stale, oldInputs, wantKube := divergentDeleteFixture(t)
+		srv, _ := itemDeleteServer(t, h)
+
+		if err := srv.Delete(p.DeleteRequest{
+			ID:         stale.UUID,
+			Urn:        "urn:pulumi:prod::gateway::sector7:onepassword:Item::test",
+			Properties: itemStateMap(stale),
+			OldInputs:  oldInputs,
+		}); err != nil {
+			t.Fatalf("delete must succeed: %v", err)
+		}
+		if got := h.tr.LastTarget.Kubeconfig; got != wantKube {
+			t.Fatalf("delete must prefer OldInputs over state kubeconfig; got %q want %q", got, wantKube)
+		}
+		if got := h.tr.LastTarget.Kubeconfig; got == stale.Kubeconfig {
+			t.Fatalf("delete must not dial state kubeconfig when OldInputs differ")
+		}
+	})
+
+	t.Run("delete reads secret-marked OldInputs kubeconfig", func(t *testing.T) {
+		h := newHarness(t, nil)
+		stale, oldInputs, wantKube := divergentDeleteFixture(t)
+		oldInputs = oldInputs.
+			Set("kubeconfig", property.New(wantKube).WithSecret(true)).
+			Set("connectToken", property.New("old-inputs-token").WithSecret(true))
+		srv, _ := itemDeleteServer(t, h)
+
+		if err := srv.Delete(p.DeleteRequest{
+			ID:         stale.UUID,
+			Urn:        "urn:pulumi:prod::gateway::sector7:onepassword:Item::test",
+			Properties: itemStateMap(stale),
+			OldInputs:  oldInputs,
+		}); err != nil {
+			t.Fatalf("delete must succeed with secret OldInputs: %v", err)
+		}
+		if got := h.tr.LastTarget.Kubeconfig; got != wantKube {
+			t.Fatalf("secret-wrapped OldInputs kubeconfig must dial; got %q want %q", got, wantKube)
 		}
 	})
 

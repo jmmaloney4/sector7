@@ -64,6 +64,7 @@ func ResolveDeleteCredentials(
 // configFromContext reads provider config when Configure has run; otherwise ok is false.
 func configFromContext(ctx context.Context) (Config, bool) {
 	defer func() {
+		// infer.GetConfig panics when Configure has not run; Delete must still work.
 		recover()
 	}()
 	return infer.GetConfig[Config](ctx), true
