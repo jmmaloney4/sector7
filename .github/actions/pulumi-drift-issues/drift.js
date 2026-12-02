@@ -194,8 +194,8 @@ async function modeResultIsStale(
         github.rest.repos.getCommit({ owner, repo, ref: incomingSha }),
         github.rest.repos.getCommit({ owner, repo, ref: recordedSha }),
       ]);
-      const incomingAt = Date.parse(incomingCommit.data.committer.date);
-      const recordedAt = Date.parse(newerRecorded.data.committer.date);
+      const incomingAt = Date.parse(incomingCommit.data.commit.committer.date);
+      const recordedAt = Date.parse(newerRecorded.data.commit.committer.date);
       if (incomingAt < recordedAt) return true;
     }
     return false;

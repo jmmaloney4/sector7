@@ -33,11 +33,13 @@ function fakeGithub({ defaultBranch = "main", compare = null, commits = null } =
     commits ??
     (async ({ ref }) => ({
       data: {
-        committer: {
-          date:
-            ref === SHA_STALE
-              ? "2026-01-01T00:00:00Z"
-              : "2026-01-02T00:00:00Z",
+        commit: {
+          committer: {
+            date:
+              ref === SHA_STALE
+                ? "2026-01-01T00:00:00Z"
+                : "2026-01-02T00:00:00Z",
+          },
         },
       },
     }));
@@ -296,11 +298,13 @@ test("diverged with older incoming sha is skipped", async () => {
     compare: async () => ({ data: { status: "diverged" } }),
     commits: async ({ ref }) => ({
       data: {
-        committer: {
-          date:
-            ref === SHA_STALE
-              ? "2026-01-01T00:00:00Z"
-              : "2026-01-02T00:00:00Z",
+        commit: {
+          committer: {
+            date:
+              ref === SHA_STALE
+                ? "2026-01-01T00:00:00Z"
+                : "2026-01-02T00:00:00Z",
+          },
         },
       },
     }),
@@ -311,6 +315,20 @@ test("diverged with older incoming sha is skipped", async () => {
   ]);
   assert.deepEqual(s.skipped, ["deploy/app (prod)"]);
   assert.equal(gh.issues[0].state, "open");
+});
+
+test("modeResultIsStale uses commit.committer.date from getCommit", async () => {
+  const gh = fakeGithub({
+    compare: async () => ({ data: { status: "diverged" } }),
+  });
+  const stale = await drift.modeResultIsStale(
+    gh.github,
+    { owner: "o", repo: "r" },
+    gh.core,
+    SHA_NEWER,
+    SHA_STALE,
+  );
+  assert.equal(stale, true);
 });
 
 test("record stores workflow sha", () => {
