@@ -34,4 +34,19 @@ for bad in '""' '[]' '[""]' '[1]' '["a",null]' '{"cpu":2}' '3' 'true'; do
   case $out in *"packages.a"*"invalid meta.ci.runner"*) ;; *) fail "error for $bad lacks attr/message: $out" ;; esac
 done
 
+# The jq extraction in main.sh keeps `false` (jq's `//` would drop it).
+ext='(.meta.ci? | if type == "object" and has("runner") then .runner else null end)'
+[ "$(jq -c "$ext" <<<'{"meta":{"ci":{"runner":false}}}')" = false ] || fail "false lost in extraction"
+[ "$(jq -c "$ext" <<<'{"meta":{}}')" = null ] || fail "absent not null"
+[ "$(jq -c "$ext" <<<'{"meta":{"ci":{"skip":true}}}')" = null ] || fail "no runner not null"
+if inc <<<"[$(jq -c '. + {runner: false}' <<<"$base")]" 2>/dev/null; then fail "false accepted"; fi
+
+# The hint survives the later stages (mark-build-first, split-matrix).
+hinted="$(jq -c '[{category:"packages",system:"x",name:"a",flake_attr:"a",runs_on:"[\"heavy\"]"}]' <<<null)"
+[ "$(BUILD_FIRST='packages.a' bash "$here/mark-build-first.sh" <<<"$hinted" | jq -r '.[0].runs_on')" = '["heavy"]' ] || fail "mark-build-first drops runs_on"
+out="$(bash "$here/split-matrix.sh" <<<"$(BUILD_FIRST='packages.a' bash "$here/mark-build-first.sh" <<<"$hinted")")"
+[ "$(sed -n 's/^first_matrix_include=//p' <<<"$out" | jq -r '.[0].runs_on')" = '["heavy"]' ] || fail "split drops runs_on (first)"
+out="$(bash "$here/split-matrix.sh" <<<"$hinted")"
+[ "$(sed -n 's/^build_matrix_include=//p' <<<"$out" | jq -r '.[0].runs_on')" = '["heavy"]' ] || fail "split drops runs_on (build)"
+
 echo "ok"

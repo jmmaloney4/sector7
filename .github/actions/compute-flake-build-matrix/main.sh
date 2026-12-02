@@ -92,7 +92,8 @@ all_outputs=$(nix -L run nixpkgs#jq -- -s -c --arg system "$system" '
           store_path: (.outputs.out // (.drvPath // "unknown")),
           is_image: (($parts[-1] // "") | endswith("-image")) // false,
           ci_skip: ((.meta.ci.skip? == true) // false),
-          runner: (.meta.ci.runner? // null)
+          # not `// null`: that would turn a `false` hint into "unset" instead of an error
+          runner: ((.meta.ci? | if type == "object" and has("runner") then .runner else null end))
         }
       )
   ' "$tmp_all")
