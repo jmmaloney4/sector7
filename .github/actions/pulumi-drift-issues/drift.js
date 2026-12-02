@@ -83,6 +83,7 @@ function record(env) {
     changes: changes.slice(0, MAX_CHANGES),
     moreChanges: Math.max(0, changes.length - MAX_CHANGES),
     ref: env.REF,
+    sha: env.SHA || null,
     runUrl: env.RUN_URL,
   };
   fs.mkdirSync(env.OUT_DIR, { recursive: true });
@@ -169,6 +170,46 @@ function renderBody(state, latest) {
   return lines.join("\n");
 }
 
+// When the issue marker already records a newer result for this mode, ignore an
+// older run that finished late (see sector7#488).
+async function modeResultIsStale(
+  github,
+  { owner, repo },
+  core,
+  recordedSha,
+  incomingSha,
+) {
+  if (!recordedSha || !incomingSha || recordedSha === incomingSha) {
+    return false;
+  }
+  try {
+    const { data } = await github.rest.repos.compareCommitsWithBasehead({
+      owner,
+      repo,
+      basehead: `${recordedSha}...${incomingSha}`,
+    });
+    if (data.status === "behind") return true;
+    if (data.status === "diverged") {
+      const [incomingCommit, newerRecorded] = await Promise.all([
+        github.rest.repos.getCommit({ owner, repo, ref: incomingSha }),
+        github.rest.repos.getCommit({ owner, repo, ref: recordedSha }),
+      ]);
+      const incomingAt = Date.parse(incomingCommit.data.committer.date);
+      const recordedAt = Date.parse(newerRecorded.data.committer.date);
+      if (incomingAt < recordedAt) return true;
+    }
+    return false;
+  } catch (e) {
+    if (e.status === 404) {
+      core.warning(
+        `drift issues: compare ${recordedSha}...${incomingSha} failed (${e.status}); accepting result`,
+      );
+      return false;
+    }
+    throw e;
+  }
+}
+
 async function reconcile({ github, context, core, dir }) {
   const results = readResults(dir).filter((r) => r.status !== "deployed");
   const { owner, repo } = context.repo;
@@ -180,7 +221,7 @@ async function reconcile({ github, context, core, dir }) {
       `drift issues: ignored ${results.length - counted.length} result(s) not from ${defaultRef}`,
     );
   }
-  const summary = { opened: [], updated: [], closed: [], unchanged: [] };
+  const summary = { opened: [], updated: [], closed: [], unchanged: [], skipped: [] };
   if (counted.length === 0) return summary;
 
   try {
@@ -217,6 +258,7 @@ async function reconcile({ github, context, core, dir }) {
       status: r.status,
       changeCount: r.changeCount,
       runUrl: r.runUrl,
+      ...(r.sha ? { sha: r.sha } : {}),
       ...(r.status === "drift"
         ? { changes: r.changes || [], moreChanges: r.moreChanges || 0 }
         : {}),
@@ -243,6 +285,22 @@ async function reconcile({ github, context, core, dir }) {
     if (!previous && r.status === "clean") {
       // A mode that never reported a problem has nothing to clear.
       summary.unchanged.push(label);
+      continue;
+    }
+    const recordedSha = previous && previous.sha;
+    if (
+      await modeResultIsStale(
+        github,
+        { owner, repo },
+        core,
+        recordedSha,
+        r.sha,
+      )
+    ) {
+      core.notice(
+        `drift issues: stale result from ${r.sha}, newer ${recordedSha} already recorded for \`${r.mode}\` on ${label}`,
+      );
+      summary.skipped.push(label);
       continue;
     }
     state.modes[r.mode] = entry;
@@ -279,4 +337,14 @@ async function reconcile({ github, context, core, dir }) {
   return summary;
 }
 
-module.exports = { record, reconcile, parseState, renderBody, resultStatus, previewChanges, LABEL, MARKER };
+module.exports = {
+  record,
+  reconcile,
+  modeResultIsStale,
+  parseState,
+  renderBody,
+  resultStatus,
+  previewChanges,
+  LABEL,
+  MARKER,
+};
