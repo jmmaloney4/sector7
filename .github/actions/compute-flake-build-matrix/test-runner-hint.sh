@@ -3,7 +3,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 inc() { jq -c -f "$here/include.jq"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
 
 base='{"attr":"packages.a","category":"packages","system":"x","name":"a","flake_attr":".#packages.x.a","cached":false,"is_image":false,"ci_skip":false}'
 with() { jq -c --argjson r "$1" '. + {runner: $r}' <<<"$base"; }
