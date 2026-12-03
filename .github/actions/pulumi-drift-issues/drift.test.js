@@ -20,6 +20,7 @@ function fakeGithub({ defaultBranch = "main", compare = null, commits = null } =
   const notices = [];
   const warnings = [];
   let next = 1;
+  let tick = 0;
   const defaultCompare =
     compare ??
     (async ({ basehead }) => {
@@ -59,9 +60,14 @@ function fakeGithub({ defaultBranch = "main", compare = null, commits = null } =
         return { data: { name } };
       },
       createLabel: async ({ name }) => labels.add(name),
-      listForRepo: async () => ({}),
+      // Honours state/labels and sort=updated desc (what reconcile asks for).
+      listForRepo: async ({ state, labels: l }) => ({
+        data: issues
+          .filter((i) => i.state === state && i.labels.includes(l))
+          .sort((a, b) => b.updated - a.updated),
+      }),
       create: async ({ title, body, labels: ls }) => {
-        const issue = { number: next++, title, body, labels: ls, state: "open" };
+        const issue = { number: next++, title, body, labels: ls, state: "open", updated: tick++ };
         issues.push(issue);
         return { data: issue };
       },
@@ -69,6 +75,7 @@ function fakeGithub({ defaultBranch = "main", compare = null, commits = null } =
         const i = issues.find((x) => x.number === issue_number);
         if (body !== undefined) i.body = body;
         if (state) i.state = state;
+        i.updated = tick++;
       },
       createComment: async ({ issue_number, body }) =>
         comments.push({ issue_number, body }),
@@ -148,7 +155,7 @@ test("record writes the result with the preview's changes", () => {
   const r = drift.record({
     DRIFT_MODE: "code", PREVIEW_OUTCOME: "success", DRIFT_STATUS: "drift", CHANGE_COUNT: "1",
     PREVIEW_JSON: json, PROJECT: "deploy/app", STACK: "prod", SAFE_NAME: "deploy__app",
-    REF: "refs/heads/main", RUN_URL: RUN, OUT_DIR: path.join(dir, "out"),
+    REF: "refs/heads/main", SHA: SHA_NEWER, RUN_URL: RUN, OUT_DIR: path.join(dir, "out"),
   });
   assert.deepEqual(r.changes, [{ op: "update", type: "kubernetes:core/v1:ConfigMap", name: "cm" }]);
   assert.ok(fs.existsSync(path.join(dir, "out", "deploy__app__prod.json")));
@@ -359,4 +366,130 @@ test("state round-trips sha in the marker", () => {
     },
   };
   assert.deepEqual(drift.parseState(drift.renderBody(state, res({}))), state);
+});
+
+test("record refuses a result with no commit (cannot be ordered)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rec-nosha-"));
+  assert.throws(
+    () =>
+      drift.record({
+        DRIFT_MODE: "code",
+        PREVIEW_OUTCOME: "success",
+        DRIFT_STATUS: "clean",
+        PROJECT: "deploy/app",
+        STACK: "prod",
+        SAFE_NAME: "deploy__app",
+        REF: "refs/heads/main",
+        RUN_URL: RUN,
+        OUT_DIR: path.join(dir, "out"),
+      }),
+    /need SHA/,
+  );
+});
+
+test("a result file with no sha fails loudly", async () => {
+  const gh = fakeGithub();
+  await assert.rejects(run(gh, [res({ sha: null })]), /malformed drift result/);
+});
+
+test("stale drift after a newer clean closed the issue does not reopen it", async () => {
+  const gh = fakeGithub();
+  // Newer commit drifts, then goes clean and closes; the older run reports last.
+  await run(gh, [res({ sha: SHA_NEWER, status: "drift" })]);
+  await run(gh, [res({ sha: SHA_NEWER, status: "clean", changeCount: 0 })]);
+  assert.equal(gh.issues[0].state, "closed");
+  const s = await run(gh, [res({ sha: SHA_STALE, status: "drift" })]);
+  assert.deepEqual(s.skipped, ["deploy/app (prod)"]);
+  assert.deepEqual(s.opened, []);
+  assert.equal(gh.issues.length, 1);
+  assert.match(gh.notices.join("\n"), /issue closed/);
+});
+
+test("negative control: with no closed-issue lookup the stale drift would open a duplicate", async () => {
+  // Same sequence, but the closed marker has no sha (legacy): nothing to order by.
+  const gh = fakeGithub();
+  await run(gh, [res({ sha: SHA_NEWER, status: "drift" })]);
+  await run(gh, [res({ sha: SHA_NEWER, status: "clean", changeCount: 0 })]);
+  const state = drift.parseState(gh.issues[0].body);
+  delete state.modes.live.sha;
+  gh.issues[0].body = drift.renderBody(state, res({}));
+  const s = await run(gh, [res({ sha: SHA_STALE, status: "drift" })]);
+  assert.deepEqual(s.opened, ["deploy/app (prod)"]);
+  assert.equal(gh.issues.length, 2);
+});
+
+test("a newer drift after the issue closed opens a fresh issue", async () => {
+  const gh = fakeGithub();
+  await run(gh, [res({ sha: SHA_STALE, status: "drift" })]);
+  await run(gh, [res({ sha: SHA_STALE, status: "clean", changeCount: 0 })]);
+  const s = await run(gh, [res({ sha: SHA_NEWER, status: "drift" })]);
+  assert.deepEqual(s.opened, ["deploy/app (prod)"]);
+  assert.equal(gh.issues.length, 2);
+  assert.equal(gh.issues[1].state, "open");
+});
+
+test("a closed issue's sha for one mode does not block the other mode", async () => {
+  const gh = fakeGithub();
+  await run(gh, [res({ sha: SHA_NEWER, mode: "code", status: "drift" })]);
+  await run(gh, [res({ sha: SHA_NEWER, mode: "code", status: "clean", changeCount: 0 })]);
+  const s = await run(gh, [res({ sha: SHA_STALE, mode: "live", status: "drift" })]);
+  assert.deepEqual(s.opened, ["deploy/app (prod)"]);
+});
+
+test("the closed-issue lookup is skipped when an issue is open (no extra API call)", async () => {
+  const gh = fakeGithub();
+  await run(gh, [res({ sha: SHA_NEWER, status: "drift" })]);
+  const orig = gh.github.rest.issues.listForRepo;
+  gh.github.rest.issues.listForRepo = async (a) => {
+    assert.notEqual(a.state, "closed");
+    return orig(a);
+  };
+  await run(gh, [res({ sha: SHA_NEWER, status: "drift" })]);
+});
+
+test("stale drift cannot downgrade a recorded clean mode on an open issue", async () => {
+  const gh = fakeGithub();
+  // code drifts at the older commit; live drifts and is later cleaned at the newer one.
+  await run(gh, [res({ sha: SHA_STALE, mode: "code", status: "drift" })]);
+  await run(gh, [res({ sha: SHA_NEWER, mode: "live", status: "drift" })]);
+  await run(gh, [res({ sha: SHA_NEWER, mode: "live", status: "clean", changeCount: 0 })]);
+  const s = await run(gh, [res({ sha: SHA_STALE, mode: "live", status: "drift" })]);
+  assert.deepEqual(s.skipped, ["deploy/app (prod)"]);
+  const state = drift.parseState(gh.issues[0].body);
+  assert.equal(state.modes.live.status, "clean");
+  assert.equal(state.modes.live.sha, SHA_NEWER);
+});
+
+test("diverged with a newer incoming committer time is applied", async () => {
+  const gh = fakeGithub({
+    compare: async () => ({ data: { status: "diverged" } }),
+    commits: async ({ ref }) => ({
+      data: {
+        commit: {
+          committer: {
+            date: ref === SHA_NEWER ? "2026-01-02T00:00:00Z" : "2026-01-01T00:00:00Z",
+          },
+        },
+      },
+    }),
+  });
+  await run(gh, [res({ sha: SHA_STALE, status: "drift" })]);
+  const s = await run(gh, [res({ sha: SHA_NEWER, status: "clean", changeCount: 0 })]);
+  assert.deepEqual(s.closed, ["deploy/app (prod)"]);
+});
+
+test("a non-404 compare error is loud, not a silent accept", async () => {
+  const gh = fakeGithub({
+    compare: async () => {
+      const e = new Error("rate limited");
+      e.status = 403;
+      throw e;
+    },
+  });
+  await run(gh, [res({ sha: SHA_NEWER, status: "drift" })]);
+  await assert.rejects(
+    run(gh, [res({ sha: SHA_STALE, status: "clean", changeCount: 0 })]),
+    /rate limited/,
+  );
+  assert.equal(gh.issues[0].state, "open");
 });
