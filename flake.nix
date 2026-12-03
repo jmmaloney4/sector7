@@ -265,6 +265,19 @@
             touch $out
           '';
 
+        # The `stacks` allow-list scopes the Pulumi matrix, and a filter that
+        # names a missing stack or leaves no stack at all is refused.
+        checks.gha-detect-pulumi-stacks =
+          pkgs.runCommand "gha-detect-pulumi-stacks" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.jq];
+            DETECT_ACTION = "${./.github/actions/detect-pulumi-stacks}";
+          } ''
+            set -euo pipefail
+            bash -n "$DETECT_ACTION/main.sh"
+            bash "$DETECT_ACTION/test-detect-pulumi-stacks.sh"
+            touch $out
+          '';
+
         # preview_only default-true: both pulumi up steps must keep the
         # !inputs.preview_only guard, and concurrency must not key off
         # github.event_name == workflow_call (never true in a called workflow).

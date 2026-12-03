@@ -39,6 +39,14 @@ on:
         description: 'Comma-separated list of Pulumi projects (paths) to ignore'
         required: false
         type: string
+      stacks:
+        description: >-
+          Comma-separated stack names this run covers (e.g. `prod`); empty means every stack.
+          A name that matches no stack fails the run. Use it to scope a scheduled `live`
+          drift run to the stacks that deploy from the ref it previews.
+        required: false
+        type: string
+        default: ''
       nodejs_package_manager:
         description: 'Node.js package manager: "pnpm", "npm", or "none"'
         required: true
@@ -146,6 +154,7 @@ jobs:
         uses: ./.sector7/.github/actions/detect-pulumi-stacks
         with:
           ignore_projects: ${{ inputs.ignore_projects }}
+          stacks: ${{ inputs.stacks }}
   pulumi-preview-and-deploy:
     name: "🔍☁️ pulumi preview + deploy"
     needs: detect-pulumi-stacks

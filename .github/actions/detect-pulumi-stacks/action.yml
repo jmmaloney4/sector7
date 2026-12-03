@@ -4,6 +4,9 @@ inputs:
   ignore_projects:
     description: "Comma-separated list of projects (paths) to ignore"
     required: false
+  stacks:
+    description: "Comma-separated stack names to include (e.g. prod); empty means every stack. A name that matches no stack is an error."
+    required: false
 runs:
   using: "composite"
   steps:
@@ -12,7 +15,9 @@ runs:
       env:
         # Pass the input as an environment variable
         IGNORE_PROJECTS: ${{ inputs.ignore_projects }}
+        STACKS: ${{ inputs.stacks }}
       run: |
+        set -o pipefail
         matrix="$($GITHUB_ACTION_PATH/main.sh | tr -d '\n')"
         echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 outputs:
