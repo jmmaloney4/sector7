@@ -76,7 +76,7 @@ on:
         type: string
       drift_issues:
         description: >-
-          File drift as GitHub issues (needs drift_mode code or live, and `issues: write` granted by the caller). One issue per drifted (project, stack), labelled `pulumi-drift`; updated while drift persists (a comment only when a mode's status changes) and closed when every mode that reported a problem is clean again. Only runs on the default branch count.
+          File drift as GitHub issues (needs drift_mode code or live, and `issues: write` granted by the caller). One issue per drifted (project, stack), labelled `pulumi-drift`; updated while drift persists (a comment only when a mode's status changes) and closed when every mode that reported a problem is clean again. Only default-branch runs count. Results carry the workflow commit SHA; an older run that finishes after a newer one cannot close or overwrite the issue (see drift.js).
         required: false
         default: false
         type: boolean
@@ -329,6 +329,7 @@ jobs:
           STACK: ${{ matrix.stack }}
           SAFE_NAME: ${{ steps.names.outputs.safe_name }}
           REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           OUT_DIR: drift-results
         with:
@@ -408,5 +409,6 @@ jobs:
                 `updated: ${s.updated.join(', ') || 'none'}`,
                 `closed: ${s.closed.join(', ') || 'none'}`,
                 `unchanged: ${s.unchanged.length}`,
+                `skipped (stale run): ${s.skipped.join(', ') || 'none'}`,
               ])
               .write();
