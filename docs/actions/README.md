@@ -225,6 +225,7 @@ jobs:
   - **pr_number**: Declared unused. Accepted for caller compatibility; the workflow never reads it and nothing posts a comment.
   - **is_fork**: Whether the PR comes from a fork. When true, Attic push credentials are blanked even if a token is supplied.
   - **ignore_projects**: Comma-separated list of Pulumi project paths to skip when detecting stacks
+  - **stacks**: Comma-separated stack names the run covers (for example `prod`); empty means every stack. A name that matches no stack, or a filter that leaves no stack, fails the run. Use it to scope a scheduled `live` drift run to the stacks that deploy from the ref it previews.
   - **binary-cache-url**: Full substituter URL for an extra binary cache (for example `https://attic.example.com/cache`)
   - **binary-cache-public-key**: Trusted public key for that binary cache
   - **binary-cache-endpoint**: Attic server root URL used for `attic login` before cache pushes
