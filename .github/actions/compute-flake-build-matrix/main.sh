@@ -91,7 +91,9 @@ all_outputs=$(nix -L run nixpkgs#jq -- -s -c --arg system "$system" '
           cached: ((.cacheStatus == "cached") or (.cacheStatus == "local") or (.isCached == true)),
           store_path: (.outputs.out // (.drvPath // "unknown")),
           is_image: (($parts[-1] // "") | endswith("-image")) // false,
-          ci_skip: ((.meta.ci.skip? == true) // false)
+          ci_skip: ((.meta.ci.skip? == true) // false),
+          # not `// null`: that would turn a `false` hint into "unset" instead of an error
+          runner: ((.meta.ci? | if type == "object" and has("runner") then .runner else null end))
         }
       )
   ' "$tmp_all")
@@ -99,11 +101,7 @@ all_outputs=$(nix -L run nixpkgs#jq -- -s -c --arg system "$system" '
 echo "All detected outputs: $all_outputs"
 
 # Build include array from only uncached, buildable outputs OR container images (which must be pushed regardless of cache)
-include_array=$(nix -L run nixpkgs#jq -- -c '
-  map(select(.ci_skip != true and (.cached == false or .is_image == true)))
-  | map(select((.category | test("^(packages|checks)$")) or .is_image == true))
-  | map({category, system, name, flake_attr} + (if .is_image then {is_image: .is_image} else {} end))
-' <<<"$all_outputs")
+include_array=$(nix -L run nixpkgs#jq -- -c -f "${GITHUB_ACTION_PATH}/include.jq" <<<"$all_outputs")
 
 # Caller-specified first stage: mark these targets (see mark-build-first.sh).
 # jq is not on the runner's PATH, so run it under `nix shell` like the other steps.

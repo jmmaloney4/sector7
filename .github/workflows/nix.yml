@@ -138,7 +138,8 @@ jobs:
     # Empty unless the caller sets that input. See the input's description.
     name: "🧱 ${{ matrix.category }}.${{ matrix.system }}.${{ matrix.name }}"
     needs: [detect]
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides the caller's runs-on.
+    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on) }}
     if: ${{ needs.detect.outputs.first_has_work == 'true' }}
     strategy:
       fail-fast: false
@@ -165,7 +166,7 @@ jobs:
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
-          runs-on: ${{ inputs.runs-on }}
+          runs-on: ${{ matrix.runs_on || inputs.runs-on }}
           binary-cache-url: ${{ inputs.binary-cache-url }}
           binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
           binary-cache-endpoint: ${{ inputs.binary-cache-endpoint }}
@@ -177,7 +178,8 @@ jobs:
     # must not hide the other checks' results. Skipped (no first-stage work) is
     # the common case; only a cancelled run or a failed detect stops this.
     needs: [detect, build-first]
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides the caller's runs-on.
+    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on) }}
     if: ${{ !cancelled() && needs.detect.result == 'success' && needs.build-first.result != 'cancelled' && needs.detect.outputs.build_has_work == 'true' }}
     strategy:
       fail-fast: false
@@ -204,7 +206,7 @@ jobs:
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
-          runs-on: ${{ inputs.runs-on }}
+          runs-on: ${{ matrix.runs_on || inputs.runs-on }}
           binary-cache-url: ${{ inputs.binary-cache-url }}
           binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
           binary-cache-endpoint: ${{ inputs.binary-cache-endpoint }}
