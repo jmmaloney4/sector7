@@ -260,6 +260,7 @@ jobs:
 - While drift persists, each run updates the body. A comment is posted only when a mode's status changes.
 - The issue closes when every mode that reported a problem has a clean run again. A clean `code` run cannot close drift that only `live` saw.
 - Only runs on the default branch count, and a stack the run deployed is ignored.
+- Reconcile is commit-SHA-aware: the hidden marker stores an optional per-mode `sha` from the workflow run that last updated that mode. A result whose commit is behind the stored one, or diverged with an older committer time, is skipped instead of closing or updating the issue, so a slow stale run cannot override a newer result. Skipped stacks are counted and listed as `skipped (stale run)` in the drift-issues job summary. Markers written before this guard omit `sha` and still reconcile normally.
 - Only the final `📋 drift issues` job has `issues: write`.
 
 ```yaml
