@@ -41,9 +41,7 @@ on:
         type: string
       stacks:
         description: >-
-          Comma-separated stack names this run covers (e.g. `prod`); empty means every stack.
-          A name that matches no stack fails the run. Use it to scope a scheduled `live`
-          drift run to the stacks that deploy from the ref it previews.
+          Comma-separated stack names this run covers (e.g. `prod`); empty means every stack. A name that matches no stack fails the run. Use it to scope a scheduled `live` drift run to the stacks that deploy from the ref it previews.
         required: false
         type: string
         default: ''
