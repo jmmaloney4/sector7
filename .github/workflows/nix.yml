@@ -238,7 +238,7 @@ jobs:
     # what `./` resolves to in a workflow called from another repo, so this
     # one is pinned by SHA: it lags this file by one commit until Renovate
     # bumps it (zeus#5442).
-    uses: jmmaloney4/sector7/.github/workflows/push-nix-image.yml@50b2f6023830bdd6a643f17d2cf9fe9f65d0b188 # main
+    uses: jmmaloney4/sector7/.github/workflows/push-nix-image.yml@c11de8d0b42b265d308fc8f1f87c1b1047f3377b # main
     with:
       runs-on: ${{ inputs.runs-on }}
       package-name: ${{ matrix.package-name }}
