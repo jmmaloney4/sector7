@@ -39,6 +39,28 @@ runs:
         attic-endpoint: ${{ inputs.binary-cache-endpoint }}
         attic-cache-name: ${{ inputs.binary-cache-name }}
         attic-token: ${{ inputs.attic-token }}
+    # zeus#6712: on a warm-store runner (NIX_REMOTE=daemon, the host's /nix
+    # bind-mounted), a GC root made under the pod's /tmp or checkout is a dangling
+    # symlink to the HOST daemon, which then collects in-flight .drvs and outputs.
+    # seven's ci-warm-store module provides /nix/var/ci-gcroots, the same path in
+    # the pod and on the host; give this job a directory there and keep every root
+    # (nix-eval-jobs' gcroots via TMPDIR, the results via --out-link) in it until
+    # the cleanup step. Elsewhere (hosted runners, a pod with its own store) the
+    # directory is absent and nothing changes.
+    - name: GC root directory on the host store
+      id: gcroots
+      shell: bash
+      run: |-
+        set -euo pipefail
+        base=/nix/var/ci-gcroots
+        if [ "${NIX_REMOTE:-}" = daemon ] && [ -d "$base" ] && [ -w "$base" ]; then
+          dir="$(mktemp -d "$base/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}-XXXXXX")"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "CI_GCROOTS_JOB_DIR=$dir" >> "$GITHUB_ENV"
+          echo "GC roots for this job: $dir (host-visible)"
+        else
+          echo "No host-visible GC root directory; roots stay local."
+        fi
     - name: "🚀 build with nix-fast-build"
       shell: 'nix -L shell nixpkgs#nix-fast-build -c bash {0}'
       env:
@@ -46,7 +68,15 @@ runs:
       run: |-
         set -euo pipefail
         echo "Building via nix-fast-build: $FLAKE_ATTR"
-        nix-fast-build --skip-cached --no-nom --no-link -j 1 --flake "$FLAKE_ATTR"
+        if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
+          # nix-eval-jobs' --gc-roots-dir lives under TMPDIR; the out-link roots
+          # the results until the push step has read them.
+          mkdir -p "$CI_GCROOTS_JOB_DIR/tmp"
+          TMPDIR="$CI_GCROOTS_JOB_DIR/tmp" nix-fast-build --skip-cached --no-nom -j 1 \
+            --out-link "$CI_GCROOTS_JOB_DIR/result" --flake "$FLAKE_ATTR"
+        else
+          nix-fast-build --skip-cached --no-nom --no-link -j 1 --flake "$FLAKE_ATTR"
+        fi
     - name: Push built store paths to binary cache
       if: ${{ inputs.binary-cache-endpoint != '' && inputs.binary-cache-name != '' && inputs.attic-token != '' }}
       uses: ./.sector7/.github/actions/push-attic-cache
@@ -55,3 +85,9 @@ runs:
         attic-endpoint: ${{ inputs.binary-cache-endpoint }}
         attic-cache-name: ${{ inputs.binary-cache-name }}
         attic-token: ${{ inputs.attic-token }}
+    - name: Drop this job's GC roots
+      if: ${{ always() && steps.gcroots.outputs.dir != '' }}
+      shell: bash
+      env:
+        DIR: ${{ steps.gcroots.outputs.dir }}
+      run: rm -rf -- "$DIR"
