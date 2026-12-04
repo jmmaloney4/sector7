@@ -61,6 +61,9 @@ case $mode in
     exit 1 ;;
 esac
 STUB
+# The Nix build sandbox has no /usr/bin/env: point the stub at the bash on PATH.
+{ printf '#!%s\n' "$(command -v bash)"; tail -n +2 "$work/bin/nix"; } >"$work/nix.tmp"
+mv "$work/nix.tmp" "$work/bin/nix"
 chmod +x "$work/bin/nix"
 
 # A fresh repository for each case: a flake.nix shaped like the real one, a
