@@ -18,6 +18,15 @@
 // Only results from the repository's default branch count: a preview of a
 // branch says nothing about what is deployed.
 //
+// Ordering (sector7#488): runs overlap, and a run on an older commit can finish
+// after a newer one. Every mode's entry in the marker records the commit it came
+// from, and a result is applied only if its commit is the same as or a
+// descendant of the recorded one (GitHub compare API). A result that is behind
+// (or diverged and older) is dropped before anything is opened, updated or
+// closed, so the marker's sha only ever moves forward. The marker survives the
+// issue closing, so the same check covers "no open issue": a late stale drift
+// result must not reopen what a newer clean run just closed.
+//
 // Runs under actions/github-script (CommonJS, Node built into the runner), so
 // callers need no gh, jq or python on the runner.
 
@@ -67,6 +76,10 @@ function record(env) {
   if (!MODES.has(mode)) {
     throw new Error(`drift issues need drift_mode code or live, got "${mode}"`);
   }
+  // A result with no commit cannot be ordered, so it cannot be spelled.
+  if (!env.SHA) {
+    throw new Error("drift issues need SHA (the commit the result came from)");
+  }
   const status = resultStatus({
     previewOutcome: env.PREVIEW_OUTCOME,
     driftStatus: env.DRIFT_STATUS,
@@ -83,7 +96,7 @@ function record(env) {
     changes: changes.slice(0, MAX_CHANGES),
     moreChanges: Math.max(0, changes.length - MAX_CHANGES),
     ref: env.REF,
-    sha: env.SHA || null,
+    sha: env.SHA,
     runUrl: env.RUN_URL,
   };
   fs.mkdirSync(env.OUT_DIR, { recursive: true });
@@ -106,7 +119,14 @@ function readResults(dir) {
   };
   walk(dir);
   for (const r of out) {
-    if (!r.project || !r.stack || !MODES.has(r.mode) || !STATUSES.has(r.status)) {
+    if (
+      !r.project ||
+      !r.stack ||
+      !MODES.has(r.mode) ||
+      !STATUSES.has(r.status) ||
+      typeof r.sha !== "string" ||
+      r.sha === ""
+    ) {
       throw new Error(`malformed drift result: ${JSON.stringify(r)}`);
     }
   }
@@ -251,6 +271,47 @@ async function reconcile({ github, context, core, dir }) {
     if (s) byKey.set(key(s.project, s.stack), { issue, state: s });
   }
 
+  // The newest closed issue per (project, stack), read lazily and once. Its
+  // marker still records the commit that closed it. "Newest" is creation order,
+  // not updated order: at most one drift issue per key is open at a time, so
+  // the most recently created one holds the latest marker, whereas a comment or
+  // label edit on an older closed issue bumps its updated_at and would put an
+  // older sha first. Only one page (the 100 most recently created closed drift
+  // issues, shared by all keys) is read: a key whose latest closed issue is
+  // older than that is treated as having none (the pre-#488 behaviour), and
+  // core.notice names the key when the page was full so the gap is visible.
+  let closedByKey = null;
+  let closedPageFull = false;
+  const closedState = async (k) => {
+    if (!closedByKey) {
+      const { data } = await github.rest.issues.listForRepo({
+        owner,
+        repo,
+        state: "closed",
+        labels: LABEL,
+        sort: "created",
+        direction: "desc",
+        per_page: 100,
+      });
+      closedPageFull = data.length >= 100;
+      closedByKey = new Map();
+      for (const issue of data) {
+        if (issue.pull_request) continue;
+        const s = parseState(issue.body);
+        if (s && !closedByKey.has(key(s.project, s.stack))) {
+          closedByKey.set(key(s.project, s.stack), s);
+        }
+      }
+    }
+    const found = closedByKey.get(k) || null;
+    if (!found && closedPageFull) {
+      core.notice(
+        `drift issues: no closed drift issue for ${k} on the newest 100 closed issues; the stale-run guard cannot consult a closed marker for it`,
+      );
+    }
+    return found;
+  };
+
   for (const r of counted) {
     const k = key(r.project, r.stack);
     const existing = byKey.get(k);
@@ -258,7 +319,7 @@ async function reconcile({ github, context, core, dir }) {
       status: r.status,
       changeCount: r.changeCount,
       runUrl: r.runUrl,
-      ...(r.sha ? { sha: r.sha } : {}),
+      sha: r.sha,
       ...(r.status === "drift"
         ? { changes: r.changes || [], moreChanges: r.moreChanges || 0 }
         : {}),
@@ -267,6 +328,18 @@ async function reconcile({ github, context, core, dir }) {
 
     if (!existing) {
       if (!PROBLEM.has(r.status)) continue;
+      // Open only if no newer result is already on record in a closed issue.
+      const closed = await closedState(k);
+      const closedSha = closed && closed.modes[r.mode] && closed.modes[r.mode].sha;
+      if (
+        await modeResultIsStale(github, { owner, repo }, core, closedSha, r.sha)
+      ) {
+        core.notice(
+          `drift issues: stale result from ${r.sha}, newer ${closedSha} already recorded (issue closed) for \`${r.mode}\` on ${label}`,
+        );
+        summary.skipped.push(label);
+        continue;
+      }
       const state = { project: r.project, stack: r.stack, modes: { [r.mode]: entry } };
       const { data } = await github.rest.issues.create({
         owner,
@@ -287,7 +360,14 @@ async function reconcile({ github, context, core, dir }) {
       summary.unchanged.push(label);
       continue;
     }
-    const recordedSha = previous && previous.sha;
+    // A mode the open issue has not recorded yet (the issue was seeded by the
+    // other mode) is ordered against the latest closed marker, so a straggler
+    // for it cannot slip in just because the new issue is silent about it.
+    let recordedSha = previous && previous.sha;
+    if (!previous) {
+      const closed = await closedState(k);
+      recordedSha = closed && closed.modes[r.mode] && closed.modes[r.mode].sha;
+    }
     if (
       await modeResultIsStale(
         github,
