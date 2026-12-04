@@ -61,6 +61,8 @@ else
 fi
 if ! nix develop .#ci-pulumi --command bash "$GITHUB_ACTION_PATH/redact_preview.sh" "$raw_json" >"previews/${safe_name}.json"; then
   rm -f "previews/${safe_name}.json"
+  # jq is required by the workflow's ci-pulumi check; this fires only on an unreadable preview.
+  echo "::warning title=No JSON preview uploaded::the JSON preview of $project/$stack is not a readable preview document; drift for it counts unknown" >&2
 fi
 rm -rf "$raw_dir"
 
