@@ -58,8 +58,13 @@ runs:
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "CI_GCROOTS_JOB_DIR=$dir" >> "$GITHUB_ENV"
           echo "GC roots for this job: $dir (host-visible)"
+        elif [ "${NIX_REMOTE:-}" = daemon ]; then
+          # The host store is shared but this node has not deployed the
+          # directory (seven ci-warm-store tmpfiles rule): the host GC can still
+          # collect this job's .drvs and outputs. Say so on the run.
+          echo "::warning title=No host-visible GC roots::NIX_REMOTE=daemon but $base is missing or not writable on runner ${RUNNER_NAME:-?}; the host GC can delete this job's in-flight paths (zeus#6712)."
         else
-          echo "No host-visible GC root directory; roots stay local."
+          echo "Own nix store; roots stay local."
         fi
     - name: "🚀 build with nix-fast-build"
       shell: 'nix -L shell nixpkgs#nix-fast-build -c bash {0}'
