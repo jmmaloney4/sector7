@@ -481,51 +481,31 @@ jobs:
 ### 🧾 `adr-management.yml`
 
 - **Path**: `.github/workflows/adr-management.yml` (callable-only)
-- **Purpose**: Reserve ADR numbers by creating placeholder ADR files on the base branch and comment on PRs when ADR numbers conflict
+- **Purpose**: Reserve ADR numbers on `refs/adr-reservations/<NNN>` and comment on PRs when ADR numbers conflict. Nothing is committed to the base branch, so a merge train can stay the only writer to `main` (sector7#508).
 - **Important**: This workflow runs under `workflow_call`, so the caller must pass PR context (`pr_number`, `pr_url`, and a PR head `ref`).
 - **Required inputs**:
   - **repository**: Repository to checkout (`owner/repo`), typically `${{ github.repository }}`
   - **ref**: PR head ref to operate on (recommended: `refs/pull/${{ github.event.pull_request.number }}/head`)
-  - **pr_number**: Pull request number (for commenting)
-  - **pr_url**: Pull request URL (for placeholder content)
+  - **pr_number**: Pull request number (names the reservation holder; receives comments)
+  - **pr_url**: Pull request URL (recorded in the reservation commit message)
 - **Optional inputs**:
   - **runs-on**: Runner label(s) (defaults to `["self-hosted","heavy"]`). Self-hosted ARC runners must include a tier label: `light` or `heavy`.
   - **base_ref**: Base branch/ref to compare against (defaults to `main`)
   - **adr_glob**: ADR file glob to watch (defaults to `docs/internal/decisions/*.md`)
-  - **post-generate-command**: Optional bash run after the placeholder stub is written and before commit (forwarded to `create-adr-placeholder`; default empty)
 
-The reusable workflow's `Create and push placeholder` step calls the composite action
-`.github/actions/create-adr-placeholder` (also usable directly from a caller workflow) and forwards the `post-generate-command` input to it.
+#### How numbers are reserved
 
-#### Placeholder stub shape (formatter-clean)
+The workflow's single step runs the composite action `.github/actions/check-adr-conflicts` with `reserve: 'true'`:
 
-Stubs are written to match what **mdformat** and **treefmt** expect on a clean tree:
+1. **Audit.** A PR's ADR numbers conflict when two files in the PR's tree share a number, when the PR adds a file whose number the base branch already uses at another path, or when `refs/adr-reservations/<NNN>` (read with `git ls-remote`) holds the number for a different PR.
+2. **Claim.** With no conflict, each number the PR adds is claimed by `git push --force-with-lease=refs/adr-reservations/<NNN>: origin <sha>:refs/adr-reservations/<NNN>`. The empty lease makes the push create-only, so two PRs cannot both win. `<sha>` is a deterministic empty-tree commit whose message carries `PR-Number: <n>`, so a re-run by the same PR re-pushes the same SHA, which is a no-op success.
+3. **Report.** A held number or a lost race is a conflict: the action comments with each conflicting file and the next free numbers (above everything on the base branch, in the PR's tree, and in `refs/adr-reservations/*`), then fails. Files are never renamed for you.
 
-- YAML front matter with `id`, `title`, `status: proposed`, and `date` (UTC `YYYY-MM-DD`).
-- `title` is a YAML plain scalar when safe; quoted only when YAML would mis-parse it (for example titles containing `: `, trailing `:`, whitespace-free titles that contain a digit, bool/null-like tokens, or other YAML 1.1 edge cases). Plain titles such as `Plain Title` stay unquoted.
-- A blank line after the closing `---`, then `# ADR <n>: <title>`, another blank line, metadata lines, the related PR link, and the standard placeholder body.
-- A trailing newline at end of file.
+Reservations are tombstones: they stay after the ADR merges (or the PR closes) and are not reused. To free a number by hand, `git push origin :refs/adr-reservations/<NNN>`.
 
-#### Composite action: `create-adr-placeholder`
+#### Migration from placeholder commits (sector7#508)
 
-- **Path**: `.github/actions/create-adr-placeholder`
-- **Inputs** (in addition to `adr_files`, `pr_url`, and the existing optional fields): **`post-generate-command`** (default empty).
-
-When non-empty, the action runs the value as a **bash** command in the consumer checkout after writing stub(s) and before commit/push. Empty skips the hook. If the command fails, the action exits without committing or pushing. After a successful hook, staging is limited to the stub file(s) this action wrote plus paths the hook created or modified; pre-existing dirty or untracked files the hook did not touch stay unstaged. The hook expects a clean checkout and does not preserve pre-existing staged changes.
-
-Example hook (also cited in `action.yml`):
-
-```yaml
-- uses: jmmaloney4/sector7/.github/actions/create-adr-placeholder@main
-  with:
-    adr_files: /tmp/new_adrs.txt
-    pr_url: ${{ github.event.pull_request.html_url }}
-    pr_number: ${{ github.event.pull_request.number }}
-    base_branch: main
-    post-generate-command: nix fmt && python scripts/generate_internal_indexes.py
-```
-
-When you call `adr-management.yml`, pass the same `post-generate-command` value on the workflow's `with:` map (see below) instead of invoking the composite action directly.
+Earlier versions pushed a placeholder ADR file to the base branch through the `create-adr-placeholder` action. That action and the workflow inputs `commit_message` and `post-generate-command` are removed; drop them from your `with:` map when you bump the pin, or the call fails with an unknown-input error. Existing placeholders on `main` keep working: a PR whose ADR file already exists on `main` at the same path is a modification, not a new number, so it neither conflicts nor claims.
 
 #### Minimal consumer workflow (copy-paste)
 
@@ -552,7 +532,6 @@ jobs:
       adr_glob: 'docs/internal/decisions/*.md'
       pr_number: ${{ github.event.pull_request.number }}
       pr_url: ${{ github.event.pull_request.html_url }}
-      # post-generate-command: nix fmt && python scripts/generate_internal_indexes.py
 ```
 
 #### Security: `pull_request_target` and fork PRs
@@ -569,15 +548,16 @@ attack surface: a malicious fork PR could try to abuse the write token that
 **Why this workflow is relatively safe:**
 
 The ADR workflow only reads file *names* from the PR head — it never executes
-any code from the PR branch. The only privileged operation is pushing a
-placeholder commit to the base branch. There is no `npm install`, `make`, or
-shell execution of PR-provided content.
+any code from the PR branch. The only privileged operation is pushing
+`refs/adr-reservations/<NNN>`; nothing is pushed to any branch. There is no
+`npm install`, `make`, or shell execution of PR-provided content.
 
 **Residual risk:**
 
 A malicious PR could craft ADR filenames designed to exploit shell handling in
-the conflict-check or placeholder scripts (path traversal, injection via unusual
-characters). The scripts include path safety checks to mitigate this.
+the conflict-check script (path traversal, injection via unusual
+characters). The script treats file names as data, and reservation ref names
+are built only from the three-digit number.
 
 **Available mitigations (recommended for public repos):**
 
