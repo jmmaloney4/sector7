@@ -272,10 +272,16 @@ async function reconcile({ github, context, core, dir }) {
   }
 
   // The newest closed issue per (project, stack), read lazily and once. Its
-  // marker still records the commit that closed it. Only the most recently
-  // updated page is read: anything older than 100 closed drift issues ago is
-  // far behind any run still in flight.
+  // marker still records the commit that closed it. "Newest" is creation order,
+  // not updated order: at most one drift issue per key is open at a time, so
+  // the most recently created one holds the latest marker, whereas a comment or
+  // label edit on an older closed issue bumps its updated_at and would put an
+  // older sha first. Only one page (the 100 most recently created closed drift
+  // issues, shared by all keys) is read: a key whose latest closed issue is
+  // older than that is treated as having none (the pre-#488 behaviour), and
+  // core.notice names the key when the page was full so the gap is visible.
   let closedByKey = null;
+  let closedPageFull = false;
   const closedState = async (k) => {
     if (!closedByKey) {
       const { data } = await github.rest.issues.listForRepo({
@@ -283,10 +289,11 @@ async function reconcile({ github, context, core, dir }) {
         repo,
         state: "closed",
         labels: LABEL,
-        sort: "updated",
+        sort: "created",
         direction: "desc",
         per_page: 100,
       });
+      closedPageFull = data.length >= 100;
       closedByKey = new Map();
       for (const issue of data) {
         if (issue.pull_request) continue;
@@ -296,7 +303,13 @@ async function reconcile({ github, context, core, dir }) {
         }
       }
     }
-    return closedByKey.get(k) || null;
+    const found = closedByKey.get(k) || null;
+    if (!found && closedPageFull) {
+      core.notice(
+        `drift issues: no closed drift issue for ${k} on the newest 100 closed issues; the stale-run guard cannot consult a closed marker for it`,
+      );
+    }
+    return found;
   };
 
   for (const r of counted) {
@@ -347,7 +360,14 @@ async function reconcile({ github, context, core, dir }) {
       summary.unchanged.push(label);
       continue;
     }
-    const recordedSha = previous && previous.sha;
+    // A mode the open issue has not recorded yet (the issue was seeded by the
+    // other mode) is ordered against the latest closed marker, so a straggler
+    // for it cannot slip in just because the new issue is silent about it.
+    let recordedSha = previous && previous.sha;
+    if (!previous) {
+      const closed = await closedState(k);
+      recordedSha = closed && closed.modes[r.mode] && closed.modes[r.mode].sha;
+    }
     if (
       await modeResultIsStale(
         github,
