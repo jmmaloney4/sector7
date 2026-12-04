@@ -56,7 +56,7 @@ on:
         default: ''
         type: string
       priority-runs-on:
-        description: 'Runner label(s) for the two jobs every later job waits on, detect and build-first (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
+        description: 'Runner label(s) for the jobs that gate a run but build little: detect and build-first, which every later job waits on, and the final nix gate verdict (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
         required: false
         default: ''
         type: string
@@ -338,7 +338,10 @@ jobs:
     name: '✅ nix gate'
     if: ${{ always() }}
     needs: [detect, build-first, build, build-and-push-images]
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    # The verdict needs no Nix and no build capacity, only a runner. On the heavy pool
+    # it queued 55 min behind builds after every build had passed (sector7 run
+    # 47388944401), so a run's verdict arrived last or never; it goes with detect.
+    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
     steps:
       - name: check out sector7 at this workflow's commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
