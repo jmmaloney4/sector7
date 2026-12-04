@@ -222,6 +222,34 @@
             touch $out
           '';
 
+        # `nix run .#refresh-fod-hashes` recomputes every fixed-output hash this
+        # repo carries (the entries of .renovate/nix-hashes: pnpmDepsHash and the
+        # provider's vendorHash) after a dependency bump, and rewrites it in
+        # place. Interface, mechanism and failure modes: the header of the
+        # script; usage: docs/renovate/workflows.md. nix itself is the caller's:
+        # the script builds flake outputs, so it takes the nix it was started by.
+        # writeShellApplication runs shellcheck over the script at build time.
+        packages.refresh-fod-hashes = pkgs.writeShellApplication {
+          name = "refresh-fod-hashes";
+          runtimeInputs = [pkgs.coreutils pkgs.gawk pkgs.gnugrep pkgs.gnused];
+          text = builtins.readFile ./scripts/refresh-fod-hashes/refresh-fod-hashes.sh;
+        };
+
+        # Parse/rewrite logic of the refresher against a stub nix: a stale hash
+        # is rewritten, a current one is a byte-identical no-op, any failure
+        # that is not a mismatch on the placeholder is loud and restores files.
+        checks.refresh-fod-hashes =
+          pkgs.runCommand "refresh-fod-hashes" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.diffutils pkgs.gawk pkgs.gnugrep pkgs.gnused];
+            REFRESH_DIR = "${./scripts/refresh-fod-hashes}";
+          } ''
+            set -euo pipefail
+            bash -n "$REFRESH_DIR/refresh-fod-hashes.sh"
+            bash -n "$REFRESH_DIR/test.sh"
+            bash "$REFRESH_DIR/test.sh"
+            touch $out
+          '';
+
         # The attic client with a bounded NAR channel (upstream zhaofengli/attic#362,
         # open; same problem as #233). Stock attic hands every NAR from the Nix
         # serializer to the upload through an unbounded channel, so RSS grows with
