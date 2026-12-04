@@ -16,8 +16,7 @@
 #          is read by the platform's own renovate-nix-refresh (seven ADR 031),
 #          so a hash is declared once for both.
 #   writes only the quoted value of each declared attribute, in its file.
-#   exit 0 every declared hash is current (nothing changed) or was rewritten
-#          and confirmed by a second build of its flake output;
+#   exit 0 every declared hash is current (nothing changed) or was rewritten;
 #          non-zero nothing is left half-done: every file is restored to the
 #          bytes it had on entry, and the reason is on stderr.
 #
@@ -27,6 +26,13 @@
 # can satisfy it), so the placeholder is always written first, even when the
 # hash may be current. The value written back equals the old one when it was
 # current, which leaves the file byte-identical: that is the no-op.
+#
+# Cost: one build per entry, and it stops at the fixed-output derivation, so
+# the compile of the package behind it never starts. There is deliberately no
+# confirming build of the new hash: that would compile the whole output (the Go
+# provider OOM-killed an 8 GiB build, measured on the Kueue lane), and whether
+# the bumped tree still builds is the nix gate's job, not this command's.
+# What is checked instead is that the new value landed in the file.
 #
 # Illegal states and the defense each lands in (refused up front means one
 # chokepoint, before any build or write; loud means a non-zero exit with the
@@ -43,7 +49,7 @@
 #   - a build that succeeds with the placeholder in place ......... loud (the
 #     attribute does not gate anything the output builds)
 #   - mismatches that disagree on the new hash ..................... loud (ambiguous)
-#   - a written hash that does not make the output build ........... loud
+#   - a rewrite that did not land in the file ..................... loud
 set -euo pipefail
 
 manifest=.renovate/nix-hashes
@@ -192,16 +198,13 @@ while [ "$i" -lt "${#files[@]}" ]; do
   new=$gots
   [[ $new =~ ^sha256-[A-Za-z0-9+/]{43}=$ ]] || fail "unusable hash from the build: '$new'"
 
-  if [ "$new" = "$old" ]; then
-    set_hash "$file" "$attr" "$old"
-    echo "refresh-fod-hashes: $file $attr current"
-    continue
-  fi
+  # Written even when unchanged: it puts the old value back over the placeholder.
   set_hash "$file" "$attr" "$new"
-  if ! nixbuild "$target"; then
-    cat "$log" >&2
-    fail "$target does not build with the new $attr $new"
+  [ "$(get_hash "$file" "$attr")" = "$new" ] || fail "$file $attr did not take the value $new"
+  if [ "$new" = "$old" ]; then
+    echo "refresh-fod-hashes: $file $attr current"
+  else
+    echo "refresh-fod-hashes: $file $attr ${old:-<empty>} -> $new"
   fi
-  echo "refresh-fod-hashes: $file $attr ${old:-<empty>} -> $new"
 done
 ok=1

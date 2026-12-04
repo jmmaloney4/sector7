@@ -29,7 +29,6 @@ mkdir -p "$work/bin"
 #   plain                           fails with no hash mismatch
 #   ok                              always builds
 #   two                             two different `got:` for the placeholder
-#   fod-broken <file> <attr> <real> mismatch as `fod`, but the real hash does not build
 cat >"$work/bin/nix" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -44,13 +43,9 @@ mismatch() {
   printf '            got:    %s\n' "$2"
 }
 case $mode in
-  fod | fod-broken)
+  fod)
     have=$(sed -n "s|^[[:space:]]*$attr = \"\([^\"]*\)\";.*|\1|p" "$file")
-    if [ "$have" = "$real" ]; then
-      [ "$mode" = fod ] && exit 0
-      echo "error: builder for '/nix/store/x-$name.drv' failed with exit code 1" >&2
-      exit 1
-    fi
+    [ "$have" != "$real" ] || exit 0
     mismatch "$have" "$real" >&2
     exit 1 ;;
   other)
@@ -128,14 +123,15 @@ run "$r"
 cmp "$r/flake.nix" "$work/after-first" || fail "no-op run changed flake.nix"
 case $out in *"pnpmDepsHash current"*"vendorHash current"*) ;; *) fail "no-op not reported: $out" ;; esac
 case $out in *"->"*) fail "no-op reported an update: $out" ;; esac
-# No verification build when nothing changed: one build per entry.
+# One build per entry.
 [ "$(calls "$r")" = 2 ] || fail "no-op ran $(calls "$r") builds, want 2"
 
-# 3. A changed hash is confirmed by a second build: two builds for it.
+# 3. A changed hash costs the same: one build per entry, no confirming build of
+# the whole output (that compiles the package behind the FOD).
 repo
-printf 'fod flake.nix pnpmDepsHash %s\n' "$real_a" >"$r/stub/pnpm-deps"
 run "$r"
-[ "$(calls "$r")" = 4 ] || fail "stale run ran $(calls "$r") builds, want 4 (blank + verify each)"
+[ "$rc" = 0 ] || fail "stale run exited $rc: $out"
+[ "$(calls "$r")" = 2 ] || fail "stale run ran $(calls "$r") builds, want 2 (one per entry)"
 
 # 4. Only one entry stale: the current one is untouched, the stale one fixed.
 repo
@@ -174,15 +170,6 @@ echo two >"$r/stub/pnpm-deps"
 run "$r"
 [ "$rc" != 0 ] || fail "ambiguous hashes exited 0"
 case $out in *"several hashes"*) ;; *) fail "ambiguity not explained: $out" ;; esac
-
-# 9. A new hash that does not build is loud and restores.
-repo
-printf 'fod-broken flake.nix vendorHash %s\n' "$real_b" >"$r/stub/provider"
-cp "$r/flake.nix" "$work/before"
-run "$r"
-[ "$rc" != 0 ] || fail "unverifiable hash exited 0"
-case $out in *"does not build with the new"*) ;; *) fail "verify failure not explained: $out" ;; esac
-cmp "$r/flake.nix" "$work/before" || fail "verify failure left flake.nix modified"
 
 # 10. Two entries in two files, each restored on a late failure.
 repo

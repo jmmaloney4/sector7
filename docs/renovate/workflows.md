@@ -92,14 +92,16 @@ nix run .#refresh-fod-hashes
   there is one declaration for both.
 - **What it does:** writes `lib.fakeHash` into the attribute, builds the
   output, takes the `got:` hash of the mismatch Nix reports for that
-  placeholder, writes it back, and builds again to confirm. It changes the
-  quoted value of the declared attribute and nothing else.
+  placeholder, and writes it back. The build stops at the fixed-output
+  derivation, so one build per hash is the whole cost; whether the bumped tree
+  then builds is the nix gate's job. It changes the quoted value of the
+  declared attribute and nothing else.
 - **Re-running is a no-op.** When a hash is current the value written back is
   the old one: the file is byte-identical and the output says `current`.
 - **It fails loudly and leaves nothing half-done.** A build that fails without
   a hash mismatch on the placeholder, a manifest entry whose file or
-  attribute is missing or repeated, and a new hash that does not build all exit
-  non-zero with the reason, and every file is restored to its bytes on entry.
+  attribute is missing or repeated, and a build that succeeds with the
+  placeholder all exit non-zero with the reason, and every file is restored to its bytes on entry.
 - **Renovate:** the command for `postUpgradeTasks` is
   `nix run .#refresh-fod-hashes` (allowed-command pattern
   `^nix run \.#refresh-fod-hashes$`), with `executionMode: "branch"`. Wiring it
