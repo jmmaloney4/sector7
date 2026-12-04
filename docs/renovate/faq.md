@@ -90,8 +90,12 @@ only the stability delay, not the pinning.
 
 The `nix.json` custom managers detect `fetchPypi` / `mkHelmChartFromGitHub`
 version bumps and match the quoted SRI hash structurally, but they **don't
-rewrite** the hash. Recompute it by hand before merge. Rationale:
+rewrite** the hash. Recompute it before merge. Rationale:
 `docs/internal/designs/023-renovate-nix-manual-hash-recompute.md`.
+
+For the hashes sector7 itself carries (`pnpmDepsHash`, the provider's
+`vendorHash`), `nix run .#refresh-fod-hashes` does the recompute; see
+[workflows](./workflows.md#refresh-fixed-output-hashes-after-a-dependency-bump).
 
 ## Where's the dashboard?
 

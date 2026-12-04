@@ -1,6 +1,9 @@
-# Fixed-output hashes renovate-nix-refresh (room-of-requirement/seven, ADR 031)
-# recomputes after a Renovate bump: <file.nix> <attribute> <.#flake-output>
-# Declaring any entry replaces the implicit `flake.nix pnpmDepsHash .#pnpm-deps`,
+# Fixed-output hashes recomputed after a dependency bump, one per line:
+# <file.nix> <attribute> <.#flake-output>
+# Two tools read this one file: `nix run .#refresh-fod-hashes`
+# (scripts/refresh-fod-hashes) and renovate-nix-refresh
+# (room-of-requirement/seven, ADR 031).
+# Declaring any entry replaces seven's implicit `flake.nix pnpmDepsHash .#pnpm-deps`,
 # so pnpm is listed explicitly.
 flake.nix pnpmDepsHash .#pnpm-deps
 flake.nix vendorHash .#pulumi-resource-sector7

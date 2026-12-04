@@ -74,6 +74,42 @@ To change just one repo, set the same keys in that repo's config instead.
 4. Leave `schedule` off so the group inherits the global `before 4:00 am`.
 5. [Validate locally](#validate-config-changes-locally), commit, open a PR.
 
+## Refresh fixed-output hashes after a dependency bump
+
+A bump that changes a lockfile leaves every fixed-output hash derived from it
+stale (`pnpmDepsHash`, a Go `vendorHash`), and the build then fails. In sector7
+itself, one command recomputes and rewrites them all:
+
+```sh
+nix run .#refresh-fod-hashes
+```
+
+- **Run it** at the repository root, on the bumped branch, with no arguments
+  and no secrets. It needs a Nix that can build the flake outputs it names, so
+  on itachi take the usual flake-check slot.
+- **What it reads:** `.renovate/nix-hashes`, one `<file.nix> <attribute> <.#flake-output>` line per hash. Adding a hash is one line there. The
+  platform's `renovate-nix-refresh` (seven ADR 031) reads the same file, so
+  there is one declaration for both.
+- **What it does:** writes `lib.fakeHash` into the attribute, builds the
+  output, takes the `got:` hash of the mismatch Nix reports for that
+  placeholder, and writes it back. The build stops at the fixed-output
+  derivation, so one build per hash is the whole cost; whether the bumped tree
+  then builds is the nix gate's job. It changes the quoted value of the
+  declared attribute and nothing else.
+- **Re-running is a no-op.** When a hash is current the value written back is
+  the old one: the file is byte-identical and the output says `current`.
+- **It fails loudly and leaves nothing half-done.** A build that fails without
+  a hash mismatch on the placeholder, a manifest entry whose file or
+  attribute is missing or repeated, and a build that succeeds with the
+  placeholder all exit non-zero with the reason, and every file is restored to its bytes on entry.
+- **Renovate:** the command for `postUpgradeTasks` is
+  `nix run .#refresh-fod-hashes` (allowed-command pattern
+  `^nix run \.#refresh-fod-hashes$`), with `executionMode: "branch"`. Wiring it
+  into the presets, and re-enabling automerge, wait until self-hosted Renovate
+  is live ([#422](https://github.com/jmmaloney4/sector7/issues/422)).
+- **Other repositories** copy the script (`scripts/refresh-fod-hashes/`) and the
+  manifest, or wait for jackpkgs to absorb the pattern.
+
 ## Track an otherwise-invisible dependency
 
 For deps Renovate's built-in managers don't see, add the matching inline
