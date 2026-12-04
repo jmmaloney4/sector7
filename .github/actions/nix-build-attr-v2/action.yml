@@ -86,4 +86,7 @@ runs:
       shell: bash
       env:
         DIR: ${{ steps.gcroots.outputs.dir }}
-      run: rm -rf -- "$DIR"
+      run: |-
+        rm -rf -- "$DIR"
+        # Later steps in this job must not root into the deleted directory.
+        echo "CI_GCROOTS_JOB_DIR=" >> "$GITHUB_ENV"
