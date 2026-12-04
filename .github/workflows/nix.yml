@@ -174,9 +174,15 @@ jobs:
           set -euo pipefail
           # The combined status holds the latest status per context, so a busy commit's
           # older statuses cannot push the warm one off the page (up to 100 contexts).
-          WARM_STATUS=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$REPO/commits/$BASE_SHA/status?per_page=100" \
-            | jq -c --arg c "$CONTEXT" '.statuses | map(select(.context == $c)) | .[0] // empty')
+          # The gate only saves a cold build, so a failed read fails open: warn and build,
+          # which is what a run did before the gate existed.
+          if combined=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$REPO/commits/$BASE_SHA/status?per_page=100"); then
+            WARM_STATUS=$(jq -c --arg c "$CONTEXT" '.statuses | map(select(.context == $c)) | .[0] // empty' <<<"$combined")
+          else
+            echo "::warning title=warm gate read failed::Could not read $CONTEXT on $BASE_SHA (missing statuses: read, or an API error); building $WARM_GATE here if it is uncached."
+            WARM_STATUS=
+          fi
           export WARM_STATUS
           bash .sector7/.github/actions/compute-flake-build-matrix/warm-gate.sh <<<"$MATRIX"
       - name: split build and image matrices

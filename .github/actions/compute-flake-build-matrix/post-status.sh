@@ -10,7 +10,7 @@ state=$1
 url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 body=$(jq -nc --arg s "$state" --arg c "$CONTEXT" --arg d "${DESC:0:140}" --arg u "$url" \
   '{state: $s, context: $c, description: $d, target_url: $u}')
-curl -fsS -o /dev/null -X POST \
+curl -fsS --retry 3 --retry-all-errors -o /dev/null -X POST \
   -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
   "$GITHUB_API_URL/repos/$REPO/statuses/$SHA" -d "$body"
 echo "posted $CONTEXT=$state on $SHA: $DESC"
