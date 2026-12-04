@@ -36,25 +36,25 @@ state=$(jq -r '.state // ""' <<<"$WARM_STATUS")
 base_path=$(jq -r '(.description // "") | split(" ") | .[1] // ""' <<<"$WARM_STATUS")
 url=$(jq -r '.target_url // ""' <<<"$WARM_STATUS")
 updated=$(jq -r '(.updated_at // "") | if . == "" then 0 else fromdateiso8601 end' <<<"$WARM_STATUS")
-age_min=$(( (${WARM_NOW:-$(date +%s)} - updated) / 60 ))
+age_min=$(((${WARM_NOW:-$(date +%s)} - updated) / 60))
 
 if [ "$base_path" != "$mine" ]; then
   echo "warm gate: this PR changes $WARM_GATE (base warms ${base_path:-nothing}); building it here"
   exit 0
 fi
 case "$state" in
-  pending)
-    if [ "$age_min" -gt "${WARM_MAX_PENDING_MINUTES:-180}" ]; then
-      echo "::warning title=${WARM_GATE} warm stale::The base's warm (${url}) has been pending ${age_min} min, so its run likely died; building ${WARM_GATE} here."
-      exit 0
-    fi
-    echo "::error title=${WARM_GATE} is being warmed::The base commit is building ${WARM_GATE} (${mine}) into the binary cache in ${url}. This run would build the same thing cold; re-run it once that run is green."
-    exit 1
-    ;;
-  success)
-    echo "::warning title=${WARM_GATE} evicted::The base warmed ${mine} (${url}) but it is not in the cache now; building it here."
-    ;;
-  *)
-    echo "::warning title=${WARM_GATE} warm ${state}::The base's warm run ended ${state} (${url}); building ${WARM_GATE} here."
-    ;;
+pending)
+  if [ "$age_min" -gt "${WARM_MAX_PENDING_MINUTES:-180}" ]; then
+    echo "::warning title=${WARM_GATE} warm stale::The base's warm (${url}) has been pending ${age_min} min, so its run likely died; building ${WARM_GATE} here."
+    exit 0
+  fi
+  echo "::error title=${WARM_GATE} is being warmed::The base commit is building ${WARM_GATE} (${mine}) into the binary cache in ${url}. This run would build the same thing cold; re-run it once that run is green."
+  exit 1
+  ;;
+success)
+  echo "::warning title=${WARM_GATE} evicted::The base warmed ${mine} (${url}) but it is not in the cache now; building it here."
+  ;;
+*)
+  echo "::warning title=${WARM_GATE} warm ${state}::The base's warm run ended ${state} (${url}); building ${WARM_GATE} here."
+  ;;
 esac
