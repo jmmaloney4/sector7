@@ -62,7 +62,10 @@ case $mode in
 esac
 STUB
 # The Nix build sandbox has no /usr/bin/env: point the stub at the bash on PATH.
-{ printf '#!%s\n' "$(command -v bash)"; tail -n +2 "$work/bin/nix"; } >"$work/nix.tmp"
+{
+  printf '#!%s\n' "$(command -v bash)"
+  tail -n +2 "$work/bin/nix"
+} >"$work/nix.tmp"
 mv "$work/nix.tmp" "$work/bin/nix"
 chmod +x "$work/bin/nix"
 
