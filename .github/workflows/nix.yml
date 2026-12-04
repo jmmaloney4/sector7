@@ -167,10 +167,11 @@ jobs:
           CONTEXT: ${{ inputs.warm-context }}
         run: |
           set -euo pipefail
-          # Statuses come newest first; the first one with the context is current.
+          # The combined status holds the latest status per context, so a busy commit's
+          # older statuses cannot push the warm one off the page (up to 100 contexts).
           WARM_STATUS=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$REPO/commits/$BASE_SHA/statuses?per_page=100" \
-            | jq -c --arg c "$CONTEXT" 'map(select(.context == $c)) | .[0] // empty')
+            "$GITHUB_API_URL/repos/$REPO/commits/$BASE_SHA/status?per_page=100" \
+            | jq -c --arg c "$CONTEXT" '.statuses | map(select(.context == $c)) | .[0] // empty')
           export WARM_STATUS
           bash .sector7/.github/actions/compute-flake-build-matrix/warm-gate.sh <<<"$MATRIX"
       - name: split build and image matrices
