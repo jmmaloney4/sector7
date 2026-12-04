@@ -33,10 +33,18 @@ run_attic() {
 
 run_attic login "$server_name" "$attic_endpoint" "$attic_token"
 
-echo "Realizing flake output for Attic push: $flake_attr"
+# One attribute, or several separated by whitespace (a batch entry's successes):
+# one `nix build` realizes them all from a single evaluation.
+read -r -d '' -a attrs <<<"$flake_attr" || true
+if [ "${#attrs[@]}" -eq 0 ]; then
+  echo "No flake output to push."
+  exit 0
+fi
+
+echo "Realizing flake output(s) for Attic push: ${attrs[*]}"
 # zeus#6712: on a warm-store runner, root the outputs where the host daemon can
-# see them (nix-build-attr-v2 sets CI_GCROOTS_JOB_DIR), so its GC cannot delete
-# a path while attic reads it.
+# see them (nix-build-attr-v2 sets CI_GCROOTS_JOB_DIR), so its GC cannot delete a
+# path while attic reads it.
 link_args=(--no-link)
 if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
   link_args=(--out-link "$CI_GCROOTS_JOB_DIR/push")
@@ -44,11 +52,11 @@ fi
 # Cap upload jobs at 1. attic defaults to 5 parallel uploads and atticd has
 # no server-side concurrency limit, which OOMs the cache (room-of-requirement/seven#81).
 push_once() {
-  nix build "$flake_attr" "${link_args[@]}" --print-out-paths -L | run_attic push -j 1 --stdin "$server_name:$attic_cache_name"
+  nix build "${attrs[@]}" "${link_args[@]}" --print-out-paths -L | run_attic push -j 1 --stdin "$server_name:$attic_cache_name"
 }
-# A cache write is not the check: the build step already passed. Retry once,
-# then warn and leave the job green; the next job that needs the paths builds
-# or substitutes them (zeus#6712).
+# A cache write is not the check: the build step already decided pass or fail.
+# Retry once, then warn and leave the job's result to the build step; the next
+# job that needs the paths builds or substitutes them (zeus#6712).
 if push_once; then
   exit 0
 fi
@@ -57,4 +65,4 @@ sleep 15
 if push_once; then
   exit 0
 fi
-echo "::warning title=Attic push failed::Pushing $flake_attr to $attic_cache_name failed twice; the check itself passed. The cache is not warmed for this output (zeus#6712)."
+echo "::warning title=Attic push failed::Pushing ${attrs[*]} to $attic_cache_name failed twice; the cache is not warmed for these outputs. The build step's result stands (zeus#6712)."

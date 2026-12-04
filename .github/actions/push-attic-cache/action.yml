@@ -1,8 +1,8 @@
 name: Push Attic Cache
-description: Log into an Attic server and push one flake output path into a binary cache
+description: Log into an Attic server and push flake output paths into a binary cache
 inputs:
   flake-attr:
-    description: Flake attribute to realize and push (for example .#packages.x86_64-linux.foo)
+    description: Flake attribute(s) to realize and push, whitespace-separated (for example .#packages.x86_64-linux.foo). Empty pushes nothing.
     required: true
   attic-endpoint:
     description: Attic server endpoint (root URL, without cache name)
