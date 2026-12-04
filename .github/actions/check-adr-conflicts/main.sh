@@ -195,6 +195,12 @@ while IFS= read -r f; do
   base_number_to_file[$n]="$f"
 done < <(git ls-tree -r --name-only "origin/${BASE_REF}")
 
+# Captured first: a failure inside <(...) would be invisible to set -e and
+# read as "no reservations".
+reservation_listing=$(git ls-remote origin "${RESERVATION_NS}/*") || {
+  echo "Error: could not list ${RESERVATION_NS}/* on origin" >&2
+  exit 2
+}
 declare -A reservation_sha=()
 while read -r sha ref; do
   [ -z "${ref:-}" ] && continue
@@ -202,7 +208,7 @@ while read -r sha ref; do
   [[ $n =~ ^[0-9]{3}$ ]] || continue
   used_numbers[$n]=1
   reservation_sha[$n]="$sha"
-done < <(git ls-remote origin "${RESERVATION_NS}/*")
+done <<<"$reservation_listing"
 
 # Add a conflict section for a number the PR adds that something else holds.
 # $1 number, $2 PR file, $3 heading note, $4 markdown line naming the holder.

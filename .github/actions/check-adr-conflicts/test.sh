@@ -222,6 +222,14 @@ expect_comment "\`$adr_dir/030-thirty.md\` — \`main\`" "./ glob"
 [[ -z $(ref_sha 030) ]] || fail "./-prefixed glob must not reserve a number main uses"
 echo "ok: ./-prefixed glob"
 
+# --- an unreadable reservation namespace is an error, not "no reservations" ---
+make_pr 909 040-theta.md
+git -C "$workdir/pr-909" remote set-url origin "$workdir/missing.git"
+rc=$(run_check 909 false)
+[[ $rc != 0 ]] || { cat "$workdir/log" >&2; fail "failed reservation listing must fail the run (rc=$rc)"; }
+expect_output "has_conflict=error" "failed listing"
+echo "ok: failed reservation listing is an error"
+
 # --- nothing ever lands on the base branch ---
 [[ $(git ls-remote "$origin" refs/heads/main | awk '{ print $1 }') == "$main_sha" ]] ||
   fail "the action must never push to the base branch"
