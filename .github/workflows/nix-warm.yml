@@ -110,7 +110,7 @@ jobs:
           echo "out=$out" >>"$GITHUB_OUTPUT"
           echo "warming $attr -> $out"
       - name: post pending status
-        shell: 'nix shell nixpkgs#curl -c bash {0}'
+        shell: 'nix shell nixpkgs#curl nixpkgs#jq -c bash {0}'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ inputs.repository }}
@@ -132,7 +132,7 @@ jobs:
       # Runs on cancel too: a pending status left behind makes PRs fail fast.
       - name: post final status
         if: ${{ always() && steps.attr.outputs.out != '' }}
-        shell: 'nix shell nixpkgs#curl -c bash {0}'
+        shell: 'nix shell nixpkgs#curl nixpkgs#jq -c bash {0}'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ inputs.repository }}
