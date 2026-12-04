@@ -18,6 +18,8 @@ jobs:
       ref: ${{ github.ref }}
       # Exercise batching on sector7's own checks: every small check lands in a batch job.
       batch-size: 4
+      # Exercise the affected filter on PR runs; push runs pass '' and build everything.
+      affected-base: ${{ github.event.pull_request.base.sha || '' }}
       binary-cache-url: ${{ vars.ATTIC_CACHE_URL }}
       binary-cache-public-key: ${{ vars.ATTIC_CACHE_PUBLIC_KEY }}
       binary-cache-endpoint: ${{ vars.ATTIC_SERVER_URL }}
