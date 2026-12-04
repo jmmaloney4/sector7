@@ -7,7 +7,11 @@
 # stdin : the detect include array (JSON), uncached targets only.
 # env   : WARM_GATE    "<category>.<name>" of the warmed target (e.g. packages.rust-test-deps)
 #         WARM_STATUS  the base commit's newest status for that context, as the REST
-#                      object ({state, description, target_url}), or empty when none.
+#                      object ({state, description, target_url, updated_at}), or empty.
+#         WARM_MAX_PENDING_MINUTES  a pending status older than this is stale (its warm
+#                      run died without clearing it, e.g. a lost runner): warn and build.
+#                      Default 180, longer than a cold seed build.
+#         WARM_NOW     epoch seconds for "now" (tests); default the clock.
 # exit  : 0 to let the run go on (and build the target if it is uncached);
 #         1 when the PR would rebuild exactly what its base is warming right now.
 #
@@ -31,6 +35,8 @@ fi
 state=$(jq -r '.state // ""' <<<"$WARM_STATUS")
 base_path=$(jq -r '(.description // "") | split(" ") | .[1] // ""' <<<"$WARM_STATUS")
 url=$(jq -r '.target_url // ""' <<<"$WARM_STATUS")
+updated=$(jq -r '(.updated_at // "") | if . == "" then 0 else fromdateiso8601 end' <<<"$WARM_STATUS")
+age_min=$(( (${WARM_NOW:-$(date +%s)} - updated) / 60 ))
 
 if [ "$base_path" != "$mine" ]; then
   echo "warm gate: this PR changes $WARM_GATE (base warms ${base_path:-nothing}); building it here"
@@ -38,6 +44,10 @@ if [ "$base_path" != "$mine" ]; then
 fi
 case "$state" in
   pending)
+    if [ "$age_min" -gt "${WARM_MAX_PENDING_MINUTES:-180}" ]; then
+      echo "::warning title=${WARM_GATE} warm stale::The base's warm (${url}) has been pending ${age_min} min, so its run likely died; building ${WARM_GATE} here."
+      exit 0
+    fi
     echo "::error title=${WARM_GATE} is being warmed::The base commit is building ${WARM_GATE} (${mine}) into the binary cache in ${url}. This run would build the same thing cold; re-run it once that run is green."
     exit 1
     ;;

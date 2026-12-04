@@ -16,7 +16,9 @@ run() {
   rc=0
   out=$(WARM_GATE=packages.rust-test-deps WARM_STATUS="$2" bash "$here/warm-gate.sh" <<<"$1" 2>&1) || rc=$?
 }
-status() { printf '{"state":"%s","description":"%s","target_url":"https://run/1"}' "$1" "$2"; }
+# status <state> <description> [updated_at]; "now" is fixed at 2026-12-04T12:00:00Z.
+export WARM_NOW=1796385600
+status() { printf '{"state":"%s","description":"%s","target_url":"https://run/1","updated_at":"%s"}' "$1" "$2" "${3:-2026-12-04T11:30:00Z}"; }
 
 run "[$other]" "$(status pending 'warming /nix/store/aaa-seed')"
 [ "$rc" = 0 ] || fail "cached seed must pass (rc=$rc)"
@@ -32,6 +34,11 @@ run "[$seed]" "$(status pending 'warming /nix/store/aaa-seed')"
 [ "$rc" = 1 ] || fail "same seed being warmed must fail fast (rc=$rc)"
 grep -Fq "https://run/1" <<<"$out" || fail "fail-fast message must name the warm run: $out"
 grep -Fq "::error title=packages.rust-test-deps" <<<"$out" || fail "fail-fast must annotate: $out"
+
+# A pending status older than the bound is stale (its warm run died): build.
+run "[$seed]" "$(status pending 'warming /nix/store/aaa-seed' 2026-12-04T08:00:00Z)"
+[ "$rc" = 0 ] || fail "stale pending must build (rc=$rc)"
+grep -Fq "warm stale" <<<"$out" || fail "stale pending must warn: $out"
 
 run "[$seed]" "$(status success 'warmed /nix/store/aaa-seed')"
 [ "$rc" = 0 ] || fail "evicted seed must build (rc=$rc)"
