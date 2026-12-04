@@ -225,6 +225,7 @@ refused "missing attribute" 'flake.nix cargoHash .#provider\n' "has 0"
 refused "inherit is not an assignment" 'flake.nix inheritHash .#provider\n' "has 0"
 refused "no entries" '# nothing\n' "declares no entries"
 refused "duplicate entry" 'flake.nix vendorHash .#provider\nflake.nix vendorHash .#other\n' "declared twice"
+refused "duplicate via ./ alias" 'flake.nix vendorHash .#provider\n./flake.nix vendorHash .#other\n' "declared twice"
 
 # 13. An attribute that appears twice in a file is refused, never guessed.
 repo
