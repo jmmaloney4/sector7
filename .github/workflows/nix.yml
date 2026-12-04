@@ -55,6 +55,21 @@ on:
         required: false
         default: ''
         type: string
+      warm-gate:
+        description: 'A "<category>.<name>" target the base branch warms into the binary cache with nix-warm.yml (e.g. packages.rust-test-deps). When it is uncached here and the base commit is still warming the same out path, detect fails fast and names the warm run instead of building it cold (zeus#6731). A PR that changes the target gets a different out path and builds it. Needs warm-base-sha and `statuses: read`.'
+        required: false
+        default: ''
+        type: string
+      warm-base-sha:
+        description: 'The base commit whose warm status warm-gate reads; pass github.event.pull_request.base.sha. Empty (push runs) skips the gate.'
+        required: false
+        default: ''
+        type: string
+      warm-context:
+        description: 'Commit-status context nix-warm.yml posts; must match its `status-context`.'
+        required: false
+        default: 'nix-warm'
+        type: string
       allow-unpatched-attic-client:
         description: 'Emergency opt-out. When the patched attic client (bounded NAR channel) cannot be built or fetched, a job pushing to the binary cache fails, because nixpkgs'' unpatched client buffers whole NARs in memory and OOM-kills runners (seven#378). Set true to fall back to it with a warning instead.'
         required: false
@@ -136,6 +151,25 @@ jobs:
           build-first: ${{ inputs.build-first }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
+      # Fail fast rather than build what the base is warming right now (zeus#6731).
+      - name: warm gate
+        if: ${{ inputs.warm-gate != '' && inputs.warm-base-sha != '' }}
+        shell: 'nix shell nixpkgs#jq nixpkgs#curl -c bash {0}'
+        env:
+          WARM_GATE: ${{ inputs.warm-gate }}
+          MATRIX: ${{ steps.compute.outputs.matrix_include }}
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ inputs.warm-base-sha }}
+          REPO: ${{ inputs.repository }}
+          CONTEXT: ${{ inputs.warm-context }}
+        run: |
+          set -euo pipefail
+          # Statuses come newest first; the first one with the context is current.
+          WARM_STATUS=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$REPO/commits/$BASE_SHA/statuses?per_page=100" \
+            | jq -c --arg c "$CONTEXT" 'map(select(.context == $c)) | .[0] // empty')
+          export WARM_STATUS
+          bash .sector7/.github/actions/compute-flake-build-matrix/warm-gate.sh <<<"$MATRIX"
       - name: split build and image matrices
         id: split
         shell: 'nix shell nixpkgs#jq -c bash {0}'
