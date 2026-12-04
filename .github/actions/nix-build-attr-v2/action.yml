@@ -53,6 +53,11 @@ runs:
         set -euo pipefail
         base=/nix/var/ci-gcroots
         if [ "${NIX_REMOTE:-}" = daemon ] && [ -d "$base" ] && [ -w "$base" ]; then
+          # A killed or evicted runner never reaches the cleanup step. seven's
+          # tmpfiles rule ages such dirs out after a day; also prune here, at
+          # the same age (far above any job's runtime), for a node that has the
+          # dir but not the rule yet. Sticky dir: only the runner uid's own.
+          find "$base" -mindepth 1 -maxdepth 1 -type d -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
           dir="$(mktemp -d "$base/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}-XXXXXX")"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "CI_GCROOTS_JOB_DIR=$dir" >> "$GITHUB_ENV"
