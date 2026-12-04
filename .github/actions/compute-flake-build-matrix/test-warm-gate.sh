@@ -35,6 +35,10 @@ run "[$seed]" "$(status pending 'warming /nix/store/aaa-seed')"
 grep -Fq "https://run/1" <<<"$out" || fail "fail-fast message must name the warm run: $out"
 grep -Fq "::error title=packages.rust-test-deps" <<<"$out" || fail "fail-fast must annotate: $out"
 
+# A description truncated at GitHub's 140-char cap still matches on the store hash.
+run "[$seed]" "$(status pending 'warming /nix/store/aaa-se')"
+[ "$rc" = 1 ] || fail "a truncated description must still match its store hash (rc=$rc)"
+
 # A pending status older than the bound is stale (its warm run died): build.
 run "[$seed]" "$(status pending 'warming /nix/store/aaa-seed' 2026-12-04T08:00:00Z)"
 [ "$rc" = 0 ] || fail "stale pending must build (rc=$rc)"

@@ -15,7 +15,7 @@
 # exit  : 0 to let the run go on (and build the target if it is uncached);
 #         1 when the PR would rebuild exactly what its base is warming right now.
 #
-# The out path is the key, not a list of input files: a PR that changes the target gets a
+# The out path's store hash is the key, not a list of input files: a PR that changes the target gets a
 # different out path and builds it, as it must; only a PR sharing the base's target waits.
 set -euo pipefail
 
@@ -38,7 +38,10 @@ url=$(jq -r '.target_url // ""' <<<"$WARM_STATUS")
 updated=$(jq -r '(.updated_at // "") | if . == "" then 0 else fromdateiso8601 end' <<<"$WARM_STATUS")
 age_min=$(((${WARM_NOW:-$(date +%s)} - updated) / 60))
 
-if [ "$base_path" != "$mine" ]; then
+# Compare store hashes, not whole paths: GitHub caps a status description at 140 chars,
+# so post-status.sh may cut a long path short, but "warming /nix/store/<hash>" always fits.
+store_hash() { basename "$1" | cut -d- -f1; }
+if [ -z "$base_path" ] || [ "$(store_hash "$base_path")" != "$(store_hash "$mine")" ]; then
   echo "warm gate: this PR changes $WARM_GATE (base warms ${base_path:-nothing}); building it here"
   exit 0
 fi
