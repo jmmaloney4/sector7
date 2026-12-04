@@ -108,9 +108,11 @@ jobs:
           out=$(nix eval --raw "${attr}.outPath")
           # The commit actually checked out: `ref` may be a branch that moves mid-run, and
           # the status must land on the commit whose target was built.
-          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
-          echo "attr=$attr" >>"$GITHUB_OUTPUT"
-          echo "out=$out" >>"$GITHUB_OUTPUT"
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "attr=$attr"
+            echo "out=$out"
+          } >>"$GITHUB_OUTPUT"
           echo "warming $attr -> $out"
       # Advisory: without it a PR builds the target instead of failing fast, which is safe.
       # A failed POST must not skip the build below.
