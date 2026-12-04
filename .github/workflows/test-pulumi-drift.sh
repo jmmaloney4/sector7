@@ -46,11 +46,11 @@ chmod +x "$tmp/bin/nix" "$tmp/bin/pulumi"
 
 # run <json-or-empty> <mode> [no-refresh list]: leaves outputs in $tmp/run/out.
 run() {
-  rm -rf "$tmp/run"
-  mkdir -p "$tmp/run"
+  rm -rf "$tmp/run" "$tmp/rt"
+  mkdir -p "$tmp/run" "$tmp/rt"
   (
     cd "$tmp/run"
-    PATH="$tmp/bin:$PATH" PROJECT=deploy/app STACK=prod \
+    PATH="$tmp/bin:$PATH" PROJECT=deploy/app STACK=prod RUNNER_TEMP="$tmp/rt" \
       GITHUB_ACTION_PATH="$action" GITHUB_OUTPUT="$tmp/run/out" \
       STUB_LOG="$tmp/run/log" STUB_JSON="$1" DRIFT_MODE="$2" \
       NO_REFRESH_PROJECTS="${3:-}" bash "$action/main.sh"
@@ -79,6 +79,33 @@ expect '{"steps":[]}' unknown '' false
 expect '{"changeSummary":{}}' unknown '' false
 expect 'not json' unknown '' false
 expect '' unknown '' false
+
+# The uploaded previews/ never carries state (sector7: StackReference read steps put the
+# referenced stack's secret outputs, kubeconfigs included, in oldState in plaintext).
+# Only key names and a marker are checked; the fixture holds no real secret.
+leak='{"changeSummary":{"read":1,"update":1},"config":{"k":"MARKER-cfg"},"steps":[
+  {"op":"read","urn":"urn:pulumi:prod::p::pulumi:pulumi:StackReference::ref","provider":"MARKER-prov",
+   "oldState":{"urn":"u","inputs":{"name":"MARKER-in"},"outputs":{"outputs":{"kubeconfig":"MARKER-secret"}}},
+   "newState":{"outputs":{"kubeconfig":"MARKER-secret"}},"detailedDiff":{"x":{"kind":"update"}},
+   "diffReasons":["MARKER-reason"]},
+  {"op":"update","urn":"urn:pulumi:prod::p::k8s:core/v1:Secret::s","newState":{"inputs":{"data":"MARKER-new"}}}],
+  "diagnostics":[{"message":"MARKER-diag"}]}'
+expect "$leak" drift 1 true
+! grep -rq MARKER "$tmp/run/previews" || fail "previews/ carries preview state: $(grep -rlo MARKER "$tmp/run/previews")"
+bad=$(jq -r '[paths | .[] | strings | select(IN("outputs", "oldState", "newState", "inputs", "detailedDiff", "diagnostics", "config"))] | unique | join(",")' "$tmp/run/previews/"*.json)
+[[ -z $bad ]] || fail "uploaded preview JSON has keys: $bad"
+[[ $(jq -c '[.steps[] | keys]' "$tmp/run/previews/"*.json) == '[["op","urn"],["op","urn"]]' ]] ||
+  fail "steps must keep op and urn only: $(jq -c '[.steps[] | keys]' "$tmp/run/previews/"*.json)"
+[[ -z $(ls -A "$tmp/rt") ]] || fail "the raw preview must be deleted from RUNNER_TEMP"
+# The text preview and the redacted JSON are the only files previews/ may hold.
+[[ $(find "$tmp/run/previews" -type f | sed 's#.*/##' | sort | tr '\n' ' ') == "deploy__app.json deploy__app.txt " ]] ||
+  fail "previews/ holds: $(find "$tmp/run/previews" -type f | tr '\n' ' ')"
+# NEGATIVE CONTROL: the same fixture, raw, does trip the key check.
+[[ -n $(printf '%s' "$leak" | jq -r '[paths | .[] | strings | select(IN("outputs", "oldState"))] | unique | join(",")') ]] ||
+  fail "negative control: the key check cannot see oldState/outputs"
+# A failed JSON preview uploads no JSON at all, rather than a partial raw one.
+run 'not json' code
+[[ ! -e "$tmp/run/previews/deploy__app.json" ]] || fail "unparseable preview JSON must not be uploaded"
 
 run '{"changeSummary":{"same":1}}' off
 ! grep -q -- --refresh "$tmp/run/log" || fail "off must not refresh"
