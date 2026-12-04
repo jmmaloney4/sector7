@@ -24,7 +24,7 @@ on:
         required: true
         type: string
       ref:
-        description: 'Commit to build; the status is posted on it.'
+        description: 'Commit or ref to build. The status is posted on the commit it resolved to at checkout.'
         required: true
         type: string
       target:
@@ -106,6 +106,9 @@ jobs:
           name=${TARGET#*.}
           attr=".#${category}.${SYSTEM}.${name}"
           out=$(nix eval --raw "${attr}.outPath")
+          # The commit actually checked out: `ref` may be a branch that moves mid-run, and
+          # the status must land on the commit whose target was built.
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
           echo "attr=$attr" >>"$GITHUB_OUTPUT"
           echo "out=$out" >>"$GITHUB_OUTPUT"
           echo "warming $attr -> $out"
@@ -114,7 +117,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ inputs.repository }}
-          SHA: ${{ inputs.ref }}
+          SHA: ${{ steps.attr.outputs.sha }}
           CONTEXT: ${{ inputs.status-context }}
           DESC: warming ${{ steps.attr.outputs.out }}
         run: bash .sector7/.github/actions/compute-flake-build-matrix/post-status.sh pending
@@ -131,12 +134,12 @@ jobs:
           attic-token: ${{ secrets.BINARY_CACHE_TOKEN }}
       # Runs on cancel too: a pending status left behind makes PRs fail fast.
       - name: post final status
-        if: ${{ always() && steps.attr.outputs.out != '' }}
+        if: ${{ always() && steps.attr.outputs.out != '' && steps.attr.outputs.sha != '' }}
         shell: 'nix shell nixpkgs#curl nixpkgs#jq -c bash {0}'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ inputs.repository }}
-          SHA: ${{ inputs.ref }}
+          SHA: ${{ steps.attr.outputs.sha }}
           CONTEXT: ${{ inputs.status-context }}
           DESC: warmed ${{ steps.attr.outputs.out }}
         run: bash .sector7/.github/actions/compute-flake-build-matrix/post-status.sh ${{ job.status == 'success' && 'success' || (job.status == 'cancelled' && 'error' || 'failure') }}
