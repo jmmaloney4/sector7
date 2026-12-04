@@ -45,6 +45,16 @@ on:
         required: false
         default: ''
         type: string
+      batch-size:
+        description: 'Pack the small build targets into batch jobs of this many targets each, so each one stops paying for its own runner, checkout, Nix setup and evaluation (zeus: 186 of 205 jobs ran under 5 min, ~66 s each of it fixed cost). A batch builds its targets one after another, keeps going past a failure, and annotates each failed target by name. 0 (the default) keeps one job per target. Images, build-first targets, targets with a meta.ci.runner hint, and `solo` matches always keep their own job.'
+        required: false
+        default: 0
+        type: number
+      solo:
+        description: 'Newline-delimited globs of "<category>.<name>" targets (e.g. checks.seed-reproducible) that keep their own job when batch-size is set. Name the long builds: a batch runs its targets in sequence, so one slow target delays the rest of its batch.'
+        required: false
+        default: ''
+        type: string
       allow-unpatched-attic-client:
         description: 'Emergency opt-out. When the patched attic client (bounded NAR channel) cannot be built or fetched, a job pushing to the binary cache fails, because nixpkgs'' unpatched client buffers whole NARs in memory and OOM-kills runners (seven#378). Set true to fall back to it with a warning instead.'
         required: false
@@ -129,10 +139,14 @@ jobs:
       - name: split build and image matrices
         id: split
         shell: 'nix shell nixpkgs#jq -c bash {0}'
+        env:
+          BATCH_SIZE: ${{ inputs.batch-size }}
+          SOLO: ${{ inputs.solo }}
         run: |
           set -euo pipefail
           matrix='${{ steps.compute.outputs.matrix_include }}'
-          bash .sector7/.github/actions/compute-flake-build-matrix/split-matrix.sh <<<"$matrix" | tee -a "$GITHUB_OUTPUT"
+          actions=.sector7/.github/actions/compute-flake-build-matrix
+          bash "$actions/batch-matrix.sh" <<<"$matrix" | bash "$actions/split-matrix.sh" | tee -a "$GITHUB_OUTPUT"
   build-first:
     # Stage 1: the caller's `build-first` targets (shared, expensive derivations).
     # Empty unless the caller sets that input. See the input's description.

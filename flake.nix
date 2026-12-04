@@ -285,11 +285,16 @@
           pkgs.runCommand "gha-nix-matrix" {
             nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.jq];
             MATRIX_ACTION = "${./.github/actions/compute-flake-build-matrix}";
+            BUILD_ACTION = "${./.github/actions/nix-build-attr-v2}";
           } ''
             set -euo pipefail
             bash -n "$MATRIX_ACTION/split-matrix.sh"
             bash -n "$MATRIX_ACTION/gate-verdict.sh"
+            bash -n "$MATRIX_ACTION/batch-matrix.sh"
+            bash -n "$BUILD_ACTION/build-attrs.sh"
             bash "$MATRIX_ACTION/test-split-matrix.sh"
+            bash "$MATRIX_ACTION/test-batch-matrix.sh"
+            bash "$BUILD_ACTION/test-build-attrs.sh"
             touch $out
           '';
 

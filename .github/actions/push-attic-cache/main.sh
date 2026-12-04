@@ -33,7 +33,15 @@ run_attic() {
 
 run_attic login "$server_name" "$attic_endpoint" "$attic_token"
 
-echo "Realizing flake output for Attic push: $flake_attr"
+# One attribute, or several separated by whitespace (a batch entry's successes):
+# one `nix build` realizes them all from a single evaluation.
+read -r -d '' -a attrs <<<"$flake_attr" || true
+if [ "${#attrs[@]}" -eq 0 ]; then
+  echo "No flake output to push."
+  exit 0
+fi
+
+echo "Realizing flake output(s) for Attic push: ${attrs[*]}"
 # Cap upload jobs at 1. attic defaults to 5 parallel uploads and atticd has
 # no server-side concurrency limit, which OOMs the cache (room-of-requirement/seven#81).
-nix build "$flake_attr" --no-link --print-out-paths -L | run_attic push -j 1 --stdin "$server_name:$attic_cache_name"
+nix build "${attrs[@]}" --no-link --print-out-paths -L | run_attic push -j 1 --stdin "$server_name:$attic_cache_name"

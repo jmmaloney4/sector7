@@ -1,8 +1,8 @@
 name: nix-build-attr-v2
-description: Set up Nix, build one flake attribute with nix-fast-build, and push the result to the binary cache. One matrix entry of the nix.yml build jobs. The calling job checks out the caller's repo at the workspace root and then sector7 at `.sector7`; a checkout in here would clean `.sector7` away. v1 `nix-build-attr` keeps its own checkout and `@main` refs for workflows pinned before zeus#5442.
+description: Set up Nix, build one flake attribute (or a batch of them) with nix-fast-build, and push the result to the binary cache. One matrix entry of the nix.yml build jobs. The calling job checks out the caller's repo at the workspace root and then sector7 at `.sector7`; a checkout in here would clean `.sector7` away. v1 `nix-build-attr` keeps its own checkout and `@main` refs for workflows pinned before zeus#5442.
 inputs:
   flake-attr:
-    description: 'Flake attribute to build, e.g. .#checks.x86_64-linux.foo'
+    description: 'Flake attribute to build, e.g. .#checks.x86_64-linux.foo, or several separated by whitespace (a batch entry from batch-matrix.sh): each is built, a failure does not stop the rest, and each failure gets its own annotation.'
     required: true
   runs-on:
     description: 'The caller runs-on value (JSON array string or label); decides whether the FlakeHub cache is used.'
@@ -40,18 +40,18 @@ runs:
         attic-cache-name: ${{ inputs.binary-cache-name }}
         attic-token: ${{ inputs.attic-token }}
     - name: "🚀 build with nix-fast-build"
+      id: build
       shell: 'nix -L shell nixpkgs#nix-fast-build -c bash {0}'
       env:
         FLAKE_ATTR: ${{ inputs.flake-attr }}
-      run: |-
-        set -euo pipefail
-        echo "Building via nix-fast-build: $FLAKE_ATTR"
-        nix-fast-build --skip-cached --no-nom --no-link -j 1 --flake "$FLAKE_ATTR"
+      run: bash "${{ github.action_path }}/build-attrs.sh"
+    # Also after a failed build: a batch's other targets did build, and caching them
+    # spares the next run. `built` holds only the attributes that succeeded.
     - name: Push built store paths to binary cache
-      if: ${{ inputs.binary-cache-endpoint != '' && inputs.binary-cache-name != '' && inputs.attic-token != '' }}
+      if: ${{ !cancelled() && steps.build.outputs.built != '' && inputs.binary-cache-endpoint != '' && inputs.binary-cache-name != '' && inputs.attic-token != '' }}
       uses: ./.sector7/.github/actions/push-attic-cache
       with:
-        flake-attr: ${{ inputs.flake-attr }}
+        flake-attr: ${{ steps.build.outputs.built }}
         attic-endpoint: ${{ inputs.binary-cache-endpoint }}
         attic-cache-name: ${{ inputs.binary-cache-name }}
         attic-token: ${{ inputs.attic-token }}
