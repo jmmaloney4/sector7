@@ -55,6 +55,11 @@ on:
         required: false
         default: ''
         type: string
+      priority-runs-on:
+        description: 'Runner label(s) for the two jobs every later job waits on, detect and build-first (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
+        required: false
+        default: ''
+        type: string
       warm-gate:
         description: 'A "<category>.<name>" target the base branch warms into the binary cache with nix-warm.yml (e.g. packages.rust-test-deps). When it is uncached here and the base commit is still warming the same out path, detect fails fast and names the warm run instead of building it cold (zeus#6731). A PR that changes the target gets a different out path and builds it. Needs warm-base-sha and `statuses: read`.'
         required: false
@@ -107,7 +112,7 @@ env:
 jobs:
   detect:
     name: '☃️ detect flake outputs'
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
     outputs:
       build_matrix_include: ${{ steps.split.outputs.build_matrix_include }}
       build_has_work: ${{ steps.split.outputs.build_has_work }}
@@ -139,8 +144,8 @@ jobs:
           persist-credentials: false
       - uses: ./.sector7/.github/actions/nix-setup
         with:
-          runs-on: ${{ inputs.runs-on }}
-          cache: ${{ !contains(inputs.runs-on, 'self-hosted') && inputs.binary-cache-url == '' }}
+          runs-on: ${{ (inputs.priority-runs-on || inputs.runs-on) }}
+          cache: ${{ !contains((inputs.priority-runs-on || inputs.runs-on), 'self-hosted') && inputs.binary-cache-url == '' }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
           attic-endpoint: ${{ inputs.binary-cache-endpoint }}
@@ -190,8 +195,8 @@ jobs:
     # Empty unless the caller sets that input. See the input's description.
     name: "🧱 ${{ matrix.category }}.${{ matrix.system }}.${{ matrix.name }}"
     needs: [detect]
-    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides the caller's runs-on.
-    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on) }}
+    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides priority-runs-on / runs-on.
+    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on)) }}
     if: ${{ needs.detect.outputs.first_has_work == 'true' }}
     strategy:
       fail-fast: false
@@ -218,7 +223,7 @@ jobs:
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
-          runs-on: ${{ matrix.runs_on || inputs.runs-on }}
+          runs-on: ${{ matrix.runs_on || (inputs.priority-runs-on || inputs.runs-on) }}
           binary-cache-url: ${{ inputs.binary-cache-url }}
           binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
           binary-cache-endpoint: ${{ inputs.binary-cache-endpoint }}
