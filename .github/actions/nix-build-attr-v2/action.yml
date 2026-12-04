@@ -92,6 +92,8 @@ runs:
       env:
         DIR: ${{ steps.gcroots.outputs.dir }}
       run: |-
-        rm -rf -- "$DIR"
+        # Hygiene, not the check: a failed delete must not turn a green job red
+        # (the age prune and seven's tmpfiles rule collect it later).
+        rm -rf -- "$DIR" || echo "::warning title=GC roots not dropped::could not remove $DIR; it is aged out within a day (zeus#6712)."
         # Later steps in this job must not root into the deleted directory.
         echo "CI_GCROOTS_JOB_DIR=" >> "$GITHUB_ENV"
