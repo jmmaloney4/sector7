@@ -48,12 +48,23 @@ mkdir -p previews ok
 # Human-readable diff output
 nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --diff "${refresh_args[@]}" | tee "previews/${safe_name}.txt"
 
-# Optional JSON, tolerate failure to keep previews robust
-if nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --json "${refresh_args[@]}" >"previews/${safe_name}.json"; then
+# Optional JSON, tolerate failure to keep previews robust. The raw document holds every
+# output in plaintext, secrets included, so it stays outside previews/ (which is uploaded
+# as an artifact) and is deleted here; previews/ gets only its redacted derivative.
+raw_dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pulumi-preview.XXXXXX")
+trap 'rm -rf "$raw_dir"' EXIT
+raw_json="$raw_dir/${safe_name}.json"
+if nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --json "${refresh_args[@]}" >"$raw_json"; then
   :
 else
   echo "JSON preview failed or unsupported; continuing with text preview only" >&2
 fi
+if ! nix develop .#ci-pulumi --command bash "$GITHUB_ACTION_PATH/redact_preview.sh" "$raw_json" >"previews/${safe_name}.json"; then
+  rm -f "previews/${safe_name}.json"
+  # jq is required by the workflow's ci-pulumi check; this fires only on an unreadable preview.
+  echo "::warning title=No JSON preview uploaded::the JSON preview of $project/$stack is not a readable preview document; drift for it counts unknown" >&2
+fi
+rm -rf "$raw_dir"
 
 # Render a markdown summary suitable for PR comments
 bash "$GITHUB_ACTION_PATH/render_preview_summary.sh" "$project" "$stack" "$safe_name" >stage-preview-summary.md || true
