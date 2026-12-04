@@ -19,14 +19,31 @@ if [ "${#attrs[@]}" -eq 0 ]; then
   exit 1
 fi
 
+# zeus#6712: on a warm-store runner nix-build-attr-v2 sets CI_GCROOTS_JOB_DIR, a
+# directory the host nix-daemon can see. Put nix-fast-build's temp dir (nix-eval-jobs'
+# --gc-roots-dir and its result links) there, and keep each attribute's outputs
+# rooted until the push step has read them. The link base is per attribute: for a
+# single-derivation ref nix-fast-build's link suffix is empty, so a shared base would
+# let each attribute overwrite (and unroot) the previous one's link.
+link_args=(--no-link)
+if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
+  mkdir -p "$CI_GCROOTS_JOB_DIR/tmp"
+  export TMPDIR="$CI_GCROOTS_JOB_DIR/tmp"
+fi
+
 built=()
 failed=()
 rows=()
+i=0
 for attr in "${attrs[@]}"; do
   echo "::group::$attr"
   echo "Building via nix-fast-build: $attr"
   start=$SECONDS
-  if nix-fast-build --skip-cached --no-nom --no-link -j 1 --flake "$attr"; then
+  i=$((i + 1))
+  if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
+    link_args=(--out-link "$CI_GCROOTS_JOB_DIR/result-$i")
+  fi
+  if nix-fast-build --skip-cached --no-nom -j 1 "${link_args[@]}" --flake "$attr"; then
     built+=("$attr")
     rows+=("| \`$attr\` | ✅ | $((SECONDS - start)) s |")
   else

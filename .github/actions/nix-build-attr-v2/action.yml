@@ -39,6 +39,37 @@ runs:
         attic-endpoint: ${{ inputs.binary-cache-endpoint }}
         attic-cache-name: ${{ inputs.binary-cache-name }}
         attic-token: ${{ inputs.attic-token }}
+    # zeus#6712: on a warm-store runner (NIX_REMOTE=daemon, the host's /nix
+    # bind-mounted), a GC root made under the pod's /tmp or checkout is a dangling
+    # symlink to the HOST daemon, which then collects in-flight .drvs and outputs.
+    # seven's ci-warm-store module provides /nix/var/ci-gcroots, the same path in
+    # the pod and on the host; give this job a directory there. build-attrs.sh and
+    # push-attic-cache keep every root (nix-eval-jobs' gcroots via TMPDIR, the
+    # results via out-links) in it until the cleanup step.
+    - name: GC root directory on the host store
+      id: gcroots
+      shell: bash
+      run: |-
+        set -euo pipefail
+        base=/nix/var/ci-gcroots
+        if [ "${NIX_REMOTE:-}" = daemon ] && [ -d "$base" ] && [ -w "$base" ]; then
+          # A killed or evicted runner never reaches the cleanup step. seven's
+          # tmpfiles rule ages such dirs out after a day; also prune here, at
+          # the same age (far above any job's runtime), for a node that has the
+          # dir but not the rule yet. Sticky dir: only the runner uid's own.
+          find "$base" -mindepth 1 -maxdepth 1 -type d -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true
+          dir="$(mktemp -d "$base/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}-XXXXXX")"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "CI_GCROOTS_JOB_DIR=$dir" >> "$GITHUB_ENV"
+          echo "GC roots for this job: $dir (host-visible)"
+        elif [ "${NIX_REMOTE:-}" = daemon ]; then
+          # The host store is shared but this node has not deployed the
+          # directory (seven ci-warm-store tmpfiles rule): the host GC can still
+          # collect this job's .drvs and outputs. Say so on the run.
+          echo "::warning title=No host-visible GC roots::NIX_REMOTE=daemon but $base is missing or not writable on runner ${RUNNER_NAME:-?}; the host GC can delete this job's in-flight paths (zeus#6712)."
+        else
+          echo "Own nix store; roots stay local."
+        fi
     - name: "🚀 build with nix-fast-build"
       id: build
       shell: 'nix -L shell nixpkgs#nix-fast-build -c bash {0}'
@@ -55,3 +86,14 @@ runs:
         attic-endpoint: ${{ inputs.binary-cache-endpoint }}
         attic-cache-name: ${{ inputs.binary-cache-name }}
         attic-token: ${{ inputs.attic-token }}
+    - name: Drop this job's GC roots
+      if: ${{ always() && steps.gcroots.outputs.dir != '' }}
+      shell: bash
+      env:
+        DIR: ${{ steps.gcroots.outputs.dir }}
+      run: |-
+        # Hygiene, not the check: a failed delete must not turn a green job red
+        # (the age prune and seven's tmpfiles rule collect it later).
+        rm -rf -- "$DIR" || echo "::warning title=GC roots not dropped::could not remove $DIR; it is aged out within a day (zeus#6712)."
+        # Later steps in this job must not root into the deleted directory.
+        echo "CI_GCROOTS_JOB_DIR=" >> "$GITHUB_ENV"

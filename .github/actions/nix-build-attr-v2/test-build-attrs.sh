@@ -16,6 +16,7 @@ mkdir "$work/bin"
   cat <<'STUB'
 for a in "$@"; do last=$a; done
 echo "$last" >>"$STUB_LOG"
+echo "TMPDIR=${TMPDIR:-} $*" >>"$STUB_LOG.args"
 [[ $last != *bad* ]]
 STUB
 } >"$work/bin/nix-fast-build"
@@ -25,6 +26,7 @@ run() {
   : >"$work/out"
   : >"$work/summary"
   : >"$work/log"
+  : >"$work/log.args"
   rc=0
   PATH="$work/bin:$PATH" STUB_LOG="$work/log" GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY="$work/summary" \
     FLAKE_ATTR="$1" bash "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
@@ -56,5 +58,22 @@ run $'.#checks.x.a\n.#checks.x.b'
 # Nothing to build is an error, not a green no-op.
 run ""
 [ "$rc" = 1 ] || fail "empty FLAKE_ATTR must fail"
+
+# Own store (no CI_GCROOTS_JOB_DIR): no out-links, TMPDIR untouched.
+run ".#checks.x.a .#checks.x.b"
+grep -q -- '--out-link' "$work/log.args" && fail "own store must not make out-links"
+[ "$(grep -c -- '--no-link' "$work/log.args")" = 2 ] || fail "own store passes --no-link"
+
+# Warm-store runner (zeus#6712): nix-fast-build's temp dir and every attribute's
+# out-link live under the host-visible job dir, one distinct link base per attribute.
+gc="$work/gcroots"
+mkdir "$gc"
+CI_GCROOTS_JOB_DIR="$gc" run ".#checks.x.a .#checks.x.b .#checks.x.c"
+[ "$rc" = 0 ] || fail "gcroots batch rc=$rc"
+[ "$(grep -c "^TMPDIR=$gc/tmp " "$work/log.args")" = 3 ] || fail "TMPDIR not under the job dir: $(cat "$work/log.args")"
+[ -d "$gc/tmp" ] || fail "job tmp dir not created"
+[ "$(grep -o -- "--out-link $gc/result-[0-9]*" "$work/log.args" | sort -u | wc -l | tr -d ' ')" = 3 ] ||
+  fail "out-link bases must be distinct per attribute: $(cat "$work/log.args")"
+grep -q -- '--no-link' "$work/log.args" && fail "warm-store run must not pass --no-link"
 
 echo "test-build-attrs: ok"
