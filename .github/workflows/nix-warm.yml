@@ -112,7 +112,10 @@ jobs:
           echo "attr=$attr" >>"$GITHUB_OUTPUT"
           echo "out=$out" >>"$GITHUB_OUTPUT"
           echo "warming $attr -> $out"
+      # Advisory: without it a PR builds the target instead of failing fast, which is safe.
+      # A failed POST must not skip the build below.
       - name: post pending status
+        continue-on-error: true
         shell: 'nix shell nixpkgs#curl nixpkgs#jq -c bash {0}'
         env:
           GH_TOKEN: ${{ github.token }}
