@@ -1,7 +1,9 @@
 package litellm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 
@@ -169,15 +171,33 @@ func buildTeamBody(a TeamArgs, teamIDOverride string) map[string]any {
 //
 // Metadata is deliberately map[string]any, not map[string]string: other owners
 // write structured values (metadata.logging is a list of objects) and they must
-// survive a round trip untouched.
+// survive a round trip untouched. For the same reason the response is decoded
+// with UseNumber: float64 rounds integers past 2^53, so a foreign
+// {"account_id": 123456789012345678} would be rewritten corrupted.
 //
-// An unreadable team is an error, never an empty map. Treating "could not read"
-// as "nothing there" is exactly the blind write this function exists to
-// prevent.
+// Three answers exist and only two are usable. "metadata": {...} is the map,
+// and "metadata": null is an empty map (LiteLLM serialises a team with no
+// metadata as null). A response with NO metadata key is unknown, not empty,
+// and is an error: nothing in it says whether other owners wrote anything, so
+// treating it as empty is the blind write this function exists to prevent.
+// v1.104's /team/info always emits the key (litellm/models/team.py:71 declares
+// `metadata: dict | None = None`, and team_endpoints.py:4856-5000 returns the
+// model with no exclude_none), so an absent key means a shape this code was
+// not written against. The only location read is inside team_info (or a bare
+// team object): there metadata is never a sibling of team_info, and guessing
+// at other locations would trade a loud refusal for a possible silent wipe.
+//
+// An unreadable team is an error, never an empty map.
 func readTeamMetadata(ctx context.Context, c *httpxClient, teamID string) (map[string]any, error) {
-	var info map[string]any
-	if err := call(ctx, c, "GET", "/team/info?team_id="+url.QueryEscape(teamID), nil, &info, true); err != nil {
+	var raw json.RawMessage
+	if err := call(ctx, c, "GET", "/team/info?team_id="+url.QueryEscape(teamID), nil, &raw, true); err != nil {
 		return nil, err
+	}
+	var info map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&info); err != nil {
+		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q returned an unparseable body: %w", teamID, err)
 	}
 	// LiteLLM wraps the team as {team_info: {...}}; tolerate a bare team object
 	// (recognised by its team_id) as other versions return.
@@ -187,7 +207,11 @@ func readTeamMetadata(ctx context.Context, c *httpxClient, teamID string) (map[s
 	} else if _, ok := info["team_id"]; !ok {
 		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q returned no team object", teamID)
 	}
-	switch m := obj["metadata"].(type) {
+	m, present := obj["metadata"]
+	if !present {
+		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q has no metadata key, so its current metadata is unknown (not empty)", teamID)
+	}
+	switch m := m.(type) {
 	case nil:
 		return map[string]any{}, nil
 	case map[string]any:
@@ -358,3 +382,8 @@ func (r TeamRecord) Delete(ctx context.Context, req infer.DeleteRequest[TeamStat
 // semantics to a resource that has never had them is a separate,
 // independently-reviewable change. The whole point of this migration is that a
 // bad refresh must not be able to touch live resources.
+//
+// If a Read is ever added it must NOT copy remote metadata into state.Metadata.
+// updateTeam treats state.Metadata as the keys Pulumi owns (the last-applied
+// inputs), so a refresh that imported foreign keys such as "logging" would
+// make the next update delete them.

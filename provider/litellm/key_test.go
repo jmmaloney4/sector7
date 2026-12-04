@@ -2,6 +2,7 @@ package litellm
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +21,9 @@ type recorded struct {
 	Method string
 	Path   string
 	Body   map[string]any
+	// Raw is the request body exactly as sent. Body is decoded into float64s,
+	// so it cannot show whether a large integer survived the round trip.
+	Raw string
 }
 
 // harness stands in for the vi.mock() stack in
@@ -46,8 +50,10 @@ func newHarness(t *testing.T, respond func(r recorded) (int, any)) *harness {
 			rec.Path += "?" + r.URL.RawQuery
 		}
 		if r.Body != nil {
+			raw, _ := io.ReadAll(r.Body)
+			rec.Raw = string(raw)
 			var b map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&b)
+			_ = json.Unmarshal(raw, &b)
 			rec.Body = b
 		}
 		h.mu.Lock()

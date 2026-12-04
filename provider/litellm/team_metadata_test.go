@@ -1,6 +1,7 @@
 package litellm
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -143,6 +144,36 @@ func TestTeamUpdateMetadata(t *testing.T) {
 		}
 	})
 
+	t.Run("reads wrapped null metadata as empty", func(t *testing.T) {
+		// A team that never had metadata set comes back as metadata: null. That
+		// is a positive statement that nothing is there, unlike an absent key.
+		h := teamInfoHarness(t, nil)
+		md, err := updateTeamMeta(t, h, nil, map[string]string{"a": "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(md, map[string]any{"a": "1"}) {
+			t.Fatalf("expected only the owned key; got %v", md)
+		}
+	})
+
+	t.Run("preserves large integers in foreign metadata exactly", func(t *testing.T) {
+		// encoding/json decodes numbers into float64, which rounds past 2^53:
+		// 123456789012345678 would come back as 123456789012345680.
+		h := newHarness(t, func(r recorded) (int, any) {
+			if strings.HasPrefix(r.Path, "/team/info") {
+				return 200, json.RawMessage(`{"team_info":{"team_id":"personal","metadata":{"account_id":123456789012345678}}}`)
+			}
+			return 200, map[string]any{}
+		})
+		if _, err := updateTeamMeta(t, h, nil, map[string]string{"a": "1"}); err != nil {
+			t.Fatal(err)
+		}
+		if raw := h.find("POST /team/update").Raw; !strings.Contains(raw, `"account_id":123456789012345678`) {
+			t.Fatalf("a foreign integer must round-trip digit for digit; sent %s", raw)
+		}
+	})
+
 	t.Run("refuses to write when the team cannot be read", func(t *testing.T) {
 		cases := map[string]func(recorded) (int, any){
 			"auth failure": func(r recorded) (int, any) {
@@ -152,6 +183,34 @@ func TestTeamUpdateMetadata(t *testing.T) {
 				return 200, map[string]any{}
 			},
 			"no team object": func(r recorded) (int, any) { return 200, map[string]any{} },
+			// An absent metadata key is "unknown", not "empty": the response
+			// does not say whether other owners wrote anything, so writing the
+			// merge would be the blind write this PR exists to remove.
+			"metadata key absent from team_info": func(r recorded) (int, any) {
+				if strings.HasPrefix(r.Path, "/team/info") {
+					return 200, map[string]any{"team_info": map[string]any{"team_id": "personal"}}
+				}
+				return 200, map[string]any{}
+			},
+			"metadata key absent from a bare team object": func(r recorded) (int, any) {
+				if strings.HasPrefix(r.Path, "/team/info") {
+					return 200, map[string]any{"team_id": "personal"}
+				}
+				return 200, map[string]any{}
+			},
+			// LiteLLM v1.104 never nests metadata beside team_info
+			// (TeamInfoResponseObject is {team_id, team_info, keys,
+			// team_memberships}), so a sibling is not read as a fallback: a
+			// shape that has to be guessed at is a shape we do not understand.
+			"metadata only as a sibling of team_info": func(r recorded) (int, any) {
+				if strings.HasPrefix(r.Path, "/team/info") {
+					return 200, map[string]any{
+						"team_info": map[string]any{"team_id": "personal"},
+						"metadata":  map[string]any{"logging": routingValue()},
+					}
+				}
+				return 200, map[string]any{}
+			},
 			"non-object metadata": func(r recorded) (int, any) {
 				if strings.HasPrefix(r.Path, "/team/info") {
 					return 200, map[string]any{"team_info": map[string]any{"metadata": "oops"}}
