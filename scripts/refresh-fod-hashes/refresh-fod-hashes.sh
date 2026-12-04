@@ -155,6 +155,11 @@ while IFS= read -r line || [ -n "$line" ]; do
   valid_target "$target" || fail "refused target '$target' (want .#<flake-output>)"
   [ -f "$file" ] || fail "$file does not exist"
   inside "$file" || fail "$file is a symlink or resolves outside the repository"
+  # One spelling per file: `./flake.nix` and `flake.nix` (or a path through an
+  # in-repo symlinked directory) would otherwise slip past the duplicate check
+  # and be snapshotted twice, so a restore could leave an earlier rewrite behind.
+  file=$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")
+  file=${file#"$root"/}
   count=$(grep -c "$(pattern "$attr")" "$file" || true)
   [ "$count" = 1 ] || fail "$file has $count '$attr = \"...\";' lines; want exactly 1"
   old=$(get_hash "$file" "$attr")
