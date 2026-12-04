@@ -1,0 +1,150 @@
+name: '♨️ nix warm'
+# Build one shared, expensive target on the base branch and push it to the binary cache,
+# so PR runs substitute it instead of each building it cold (zeus#6731). Around the build
+# it posts a commit status, `status-context`, on the commit it built:
+#   pending  "warming <out path>"   while it builds
+#   success  "warmed <out path>"    once the target is in the cache
+#   failure  "warmed <out path>"    if the build failed
+# nix.yml's `warm-gate` reads that status on a PR's base commit: a PR whose target has the
+# same out path while the base is still warming fails fast and names this run.
+#
+# Call it from a push-to-main workflow with its own concurrency group that does NOT cancel
+# in progress: a cancelled warm leaves a pending status, and PRs then fail fast until the
+# next push to main warms it.
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: 'Runner label(s) (string label or JSON array of labels).'
+        required: false
+        default: '["self-hosted","heavy"]'
+        type: string
+      repository:
+        description: 'Repository to check out and build (owner/repo).'
+        required: true
+        type: string
+      ref:
+        description: 'Commit or ref to build. The status is posted on the commit it resolved to at checkout.'
+        required: true
+        type: string
+      target:
+        description: '"<category>.<name>" of the target to warm, e.g. packages.rust-test-deps.'
+        required: true
+        type: string
+      system:
+        description: 'Nix system of the target.'
+        required: false
+        default: 'x86_64-linux'
+        type: string
+      status-context:
+        description: 'Commit-status context; must match nix.yml `warm-context`.'
+        required: false
+        default: 'nix-warm'
+        type: string
+      binary-cache-url:
+        required: false
+        default: ''
+        type: string
+      binary-cache-public-key:
+        required: false
+        default: ''
+        type: string
+      binary-cache-endpoint:
+        required: false
+        default: ''
+        type: string
+      binary-cache-name:
+        required: false
+        default: ''
+        type: string
+      allow-unpatched-attic-client:
+        description: 'See nix.yml.'
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      BINARY_CACHE_TOKEN:
+        required: true
+permissions:
+  contents: read
+  statuses: write
+env:
+  ATTIC_CLIENT_ALLOW_STOCK: ${{ inputs.allow-unpatched-attic-client && '1' || '' }}
+jobs:
+  warm:
+    name: '♨️ warm ${{ inputs.target }}'
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # No attic creds here: nix-build-attr-v2 below starts the cache pusher.
+      - uses: ./.sector7/.github/actions/nix-setup
+        with:
+          runs-on: ${{ inputs.runs-on }}
+          cache: ${{ !contains(inputs.runs-on, 'self-hosted') && inputs.binary-cache-url == '' }}
+          extra-substituters: ${{ inputs.binary-cache-url }}
+          extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
+      - name: resolve the target's out path
+        id: attr
+        env:
+          TARGET: ${{ inputs.target }}
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          set -euo pipefail
+          category=${TARGET%%.*}
+          name=${TARGET#*.}
+          attr=".#${category}.${SYSTEM}.${name}"
+          out=$(nix eval --raw "${attr}.outPath")
+          # The commit actually checked out: `ref` may be a branch that moves mid-run, and
+          # the status must land on the commit whose target was built.
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "attr=$attr"
+            echo "out=$out"
+          } >>"$GITHUB_OUTPUT"
+          echo "warming $attr -> $out"
+      # Advisory: without it a PR builds the target instead of failing fast, which is safe.
+      # A failed POST must not skip the build below.
+      - name: post pending status
+        continue-on-error: true
+        shell: 'nix shell nixpkgs#curl nixpkgs#jq -c bash {0}'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ inputs.repository }}
+          SHA: ${{ steps.attr.outputs.sha }}
+          CONTEXT: ${{ inputs.status-context }}
+          DESC: warming ${{ steps.attr.outputs.out }}
+        run: bash .sector7/.github/actions/compute-flake-build-matrix/post-status.sh pending
+      - name: build and push
+        id: build
+        uses: ./.sector7/.github/actions/nix-build-attr-v2
+        with:
+          flake-attr: ${{ steps.attr.outputs.attr }}
+          runs-on: ${{ inputs.runs-on }}
+          binary-cache-url: ${{ inputs.binary-cache-url }}
+          binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
+          binary-cache-endpoint: ${{ inputs.binary-cache-endpoint }}
+          binary-cache-name: ${{ inputs.binary-cache-name }}
+          attic-token: ${{ secrets.BINARY_CACHE_TOKEN }}
+      # Runs on cancel too: a pending status left behind makes PRs fail fast.
+      - name: post final status
+        if: ${{ always() && steps.attr.outputs.out != '' && steps.attr.outputs.sha != '' }}
+        shell: 'nix shell nixpkgs#curl nixpkgs#jq -c bash {0}'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ inputs.repository }}
+          SHA: ${{ steps.attr.outputs.sha }}
+          CONTEXT: ${{ inputs.status-context }}
+          DESC: warmed ${{ steps.attr.outputs.out }}
+        run: bash .sector7/.github/actions/compute-flake-build-matrix/post-status.sh ${{ job.status == 'success' && 'success' || (job.status == 'cancelled' && 'error' || 'failure') }}

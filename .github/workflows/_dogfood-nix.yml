@@ -9,6 +9,7 @@ permissions:
   contents: read
   id-token: write
   packages: write
+  statuses: read
 jobs:
   nix:
     uses: ./.github/workflows/nix.yml

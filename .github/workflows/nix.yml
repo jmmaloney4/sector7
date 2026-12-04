@@ -55,6 +55,26 @@ on:
         required: false
         default: ''
         type: string
+      priority-runs-on:
+        description: 'Runner label(s) for the two jobs every later job waits on, detect and build-first (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
+        required: false
+        default: ''
+        type: string
+      warm-gate:
+        description: 'A "<category>.<name>" target the base branch warms into the binary cache with nix-warm.yml (e.g. packages.rust-test-deps). When it is uncached here and the base commit is still warming the same out path, detect fails fast and names the warm run instead of building it cold (zeus#6731). A PR that changes the target gets a different out path and builds it. Needs warm-base-sha and `statuses: read`.'
+        required: false
+        default: ''
+        type: string
+      warm-base-sha:
+        description: 'The base commit whose warm status warm-gate reads; pass github.event.pull_request.base.sha. Empty (push runs) skips the gate.'
+        required: false
+        default: ''
+        type: string
+      warm-context:
+        description: 'Commit-status context nix-warm.yml posts; must match its `status-context`.'
+        required: false
+        default: 'nix-warm'
+        type: string
       allow-unpatched-attic-client:
         description: 'Emergency opt-out. When the patched attic client (bounded NAR channel) cannot be built or fetched, a job pushing to the binary cache fails, because nixpkgs'' unpatched client buffers whole NARs in memory and OOM-kills runners (seven#378). Set true to fall back to it with a warning instead.'
         required: false
@@ -83,13 +103,16 @@ permissions:
   contents: read
   id-token: write
   packages: write
+  # warm-gate reads the base commit's warm status. A called workflow's block caps the
+  # caller's token, so this must be here as well as in the caller (zeus#6731: 403).
+  statuses: read
 env:
   # Read by nix-setup/resolve-attic-client.sh in every job's attic steps.
   ATTIC_CLIENT_ALLOW_STOCK: ${{ inputs.allow-unpatched-attic-client && '1' || '' }}
 jobs:
   detect:
     name: '☃️ detect flake outputs'
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
     outputs:
       build_matrix_include: ${{ steps.split.outputs.build_matrix_include }}
       build_has_work: ${{ steps.split.outputs.build_has_work }}
@@ -121,8 +144,8 @@ jobs:
           persist-credentials: false
       - uses: ./.sector7/.github/actions/nix-setup
         with:
-          runs-on: ${{ inputs.runs-on }}
-          cache: ${{ !contains(inputs.runs-on, 'self-hosted') && inputs.binary-cache-url == '' }}
+          runs-on: ${{ (inputs.priority-runs-on || inputs.runs-on) }}
+          cache: ${{ !contains((inputs.priority-runs-on || inputs.runs-on), 'self-hosted') && inputs.binary-cache-url == '' }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
           attic-endpoint: ${{ inputs.binary-cache-endpoint }}
@@ -136,6 +159,32 @@ jobs:
           build-first: ${{ inputs.build-first }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
+      # Fail fast rather than build what the base is warming right now (zeus#6731).
+      - name: warm gate
+        if: ${{ inputs.warm-gate != '' && inputs.warm-base-sha != '' }}
+        shell: 'nix shell nixpkgs#jq nixpkgs#curl -c bash {0}'
+        env:
+          WARM_GATE: ${{ inputs.warm-gate }}
+          MATRIX: ${{ steps.compute.outputs.matrix_include }}
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ inputs.warm-base-sha }}
+          REPO: ${{ inputs.repository }}
+          CONTEXT: ${{ inputs.warm-context }}
+        run: |
+          set -euo pipefail
+          # The combined status holds the latest status per context, so a busy commit's
+          # older statuses cannot push the warm one off the page (up to 100 contexts).
+          # The gate only saves a cold build, so a failed read fails open: warn and build,
+          # which is what a run did before the gate existed.
+          if combined=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$REPO/commits/$BASE_SHA/status?per_page=100"); then
+            WARM_STATUS=$(jq -c --arg c "$CONTEXT" '.statuses | map(select(.context == $c)) | .[0] // empty' <<<"$combined")
+          else
+            echo "::warning title=warm gate read failed::Could not read $CONTEXT on $BASE_SHA (missing statuses: read, or an API error); building $WARM_GATE here if it is uncached."
+            WARM_STATUS=
+          fi
+          export WARM_STATUS
+          bash .sector7/.github/actions/compute-flake-build-matrix/warm-gate.sh <<<"$MATRIX"
       - name: split build and image matrices
         id: split
         shell: 'nix shell nixpkgs#jq -c bash {0}'
@@ -152,8 +201,8 @@ jobs:
     # Empty unless the caller sets that input. See the input's description.
     name: "🧱 ${{ matrix.category }}.${{ matrix.system }}.${{ matrix.name }}"
     needs: [detect]
-    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides the caller's runs-on.
-    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on) }}
+    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides priority-runs-on / runs-on.
+    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on)) }}
     if: ${{ needs.detect.outputs.first_has_work == 'true' }}
     strategy:
       fail-fast: false
@@ -180,7 +229,7 @@ jobs:
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
-          runs-on: ${{ matrix.runs_on || inputs.runs-on }}
+          runs-on: ${{ matrix.runs_on || (inputs.priority-runs-on || inputs.runs-on) }}
           binary-cache-url: ${{ inputs.binary-cache-url }}
           binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
           binary-cache-endpoint: ${{ inputs.binary-cache-endpoint }}
