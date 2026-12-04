@@ -138,6 +138,9 @@ jobs:
             # Update our sticky comment to reflect the failure so it stays current.
             body="${MARKER}
           **ADR conflict check failed.** ADR numbers in this PR are duplicated, already used on the base branch, or reserved by another PR (\`${ADR_GLOB}\`, \`refs/adr-reservations/*\`). See the conflict comment above for details and the next free numbers."
+          elif [ "${HAS_CONFLICT}" != "false" ]; then
+            body="${MARKER}
+          **ADR check errored.** The check did not reach a verdict (for example, reserving \`refs/adr-reservations/*\` failed). See the workflow logs."
           elif [ "${HAS_TOUCHED_ADRS}" = "true" ]; then
             body="${MARKER}
           **ADR conflict check passed.** No duplicate ADR numbers detected (full-tree audit of \`${ADR_GLOB}\`)."

@@ -38,8 +38,13 @@ done
 EOF
 # Git shim: when \$workdir/stale-listing exists, the next reservation listing
 # returns nothing, as if another PR claimed between our listing and our push.
+# When \$workdir/fail-push exists, every push fails without reaching the remote.
 cat >"$workdir/bin/git" <<EOF
 #!/usr/bin/env bash
+if [ "\$1" = push ] && [ -e "$workdir/fail-push" ]; then
+  echo "shim: push refused" >&2
+  exit 1
+fi
 if [ "\$1" = ls-remote ] && [ "\${3:-}" = 'refs/adr-reservations/*' ] && [ -e "$workdir/stale-listing" ]; then
   rm -f "$workdir/stale-listing"
   exit 0
@@ -75,7 +80,7 @@ make_pr() {
     printf '# PR %s\n' "$pr" >"$dir/$adr_dir/$f"
   done
   git -C "$dir" add -A
-  git -C "$dir" commit -qm "pr $pr"
+  git -C "$dir" commit -q --allow-empty -m "pr $pr"
 }
 
 # run_check <pr-number> [RESERVE]: run the action; prints its exit code.
@@ -85,7 +90,7 @@ run_check() {
   : >"$workdir/comments"
   (
     cd "$workdir/pr-$pr"
-    BASE_REF=main HEAD_REF="pr-$pr" ADR_GLOB="$adr_dir/*.md" PR_NUMBER="$pr" \
+    BASE_REF=main HEAD_REF="pr-$pr" ADR_GLOB="${GLOB:-$adr_dir/*.md}" PR_NUMBER="$pr" \
       PR_URL="https://github.com/example/repo/pull/$pr" RESERVE="$reserve" \
       GITHUB_OUTPUT="$workdir/out" bash "$script"
   ) >"$workdir/log" 2>&1 || rc=$?
@@ -181,6 +186,41 @@ rc=$(run_check 505)
 expect_comment "\`$adr_dir/006-six.md\` — \`main\`" "base collision"
 [[ -z $(ref_sha 006) ]] || fail "a conflicting PR must not reserve"
 echo "ok: base collision reported"
+
+# --- renaming an ADR the base branch has is not a conflict ---
+make_pr 707
+git -C "$workdir/pr-707" mv "$adr_dir/001-one.md" "$adr_dir/001-one-renamed.md"
+git -C "$workdir/pr-707" commit -qm "rename 001"
+rc=$(run_check 707)
+[[ $rc == 0 ]] || { cat "$workdir/log" >&2; fail "renaming a base ADR must not conflict (rc=$rc)"; }
+expect_output "has_conflict=false" "rename"
+echo "ok: rename is not a conflict"
+
+# --- a failed reservation push still writes defined outputs ---
+make_pr 606 020-zeta.md
+touch "$workdir/fail-push"
+rc=$(run_check 606)
+rm -f "$workdir/fail-push"
+[[ $rc == 2 ]] || { cat "$workdir/log" >&2; fail "failed reservation push must exit 2 (rc=$rc)"; }
+expect_output "has_conflict=error" "failed push"
+expect_output "reserved=" "failed push"
+[[ -z $(ref_sha 020) ]] || fail "failed push must not leave a reservation"
+echo "ok: failed push writes outputs"
+
+# --- an ADR_GLOB with a leading ./ still sees the base branch ---
+# The PR branches before main gains 030, so only the base-branch read sees it.
+make_pr 808 030-eta.md
+printf '# thirty\n' >"$base/$adr_dir/030-thirty.md"
+git -C "$base" add -A
+git -C "$base" commit -qm "main gains 030"
+git -C "$base" push -q origin HEAD:main
+main_sha=$(git -C "$base" rev-parse HEAD)
+git -C "$workdir/pr-808" fetch -q origin main
+rc=$(GLOB="./$adr_dir/*.md" run_check 808)
+[[ $rc == 1 ]] || { cat "$workdir/log" >&2; fail "./-prefixed glob must still see main's 030 (rc=$rc)"; }
+expect_comment "\`$adr_dir/030-thirty.md\` — \`main\`" "./ glob"
+[[ -z $(ref_sha 030) ]] || fail "./-prefixed glob must not reserve a number main uses"
+echo "ok: ./-prefixed glob"
 
 # --- nothing ever lands on the base branch ---
 [[ $(git ls-remote "$origin" refs/heads/main | awk '{ print $1 }') == "$main_sha" ]] ||

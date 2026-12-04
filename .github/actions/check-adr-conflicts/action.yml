@@ -29,7 +29,7 @@ inputs:
     default: 'false'
 outputs:
   has_conflict:
-    description: Whether ADR number conflicts were found
+    description: "'true' (conflict), 'false' (none), or 'error' (the run failed before deciding, e.g. a reservation push failed)"
     value: ${{ steps.check.outputs.has_conflict }}
   reserved:
     description: Space-separated ADR numbers reserved for this PR (empty when none)

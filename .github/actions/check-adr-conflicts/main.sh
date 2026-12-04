@@ -10,9 +10,30 @@
 # conflict. Nothing is ever committed to the base branch.
 #
 # Env: BASE_REF, HEAD_REF, ADR_GLOB, PR_NUMBER (required); PR_URL, RESERVE
-# (optional). Writes has_conflict and reserved to $GITHUB_OUTPUT. On conflict
-# it posts one PR comment (gh) suggesting the next free numbers and exits 1.
+# (optional). Always writes has_conflict (true, false, or error when the run
+# failed before deciding) and reserved to $GITHUB_OUTPUT. On conflict it posts
+# one PR comment (gh) suggesting the next free numbers and exits 1.
 set -euo pipefail
+
+reserved=()
+comment_file=""
+outputs_written=false
+
+# write_outputs <has_conflict>: the only place outputs are written.
+write_outputs() {
+  {
+    echo "has_conflict=$1"
+    echo "reserved=${reserved[*]:-}"
+  } >>"${GITHUB_OUTPUT:-/dev/null}"
+  outputs_written=true
+}
+
+# Every exit leaves a defined state for `if: always()` steps downstream.
+finish() {
+  if [ -n "$comment_file" ]; then rm -f "$comment_file"; fi
+  if [ "$outputs_written" = false ]; then write_outputs error; fi
+}
+trap finish EXIT
 
 if [ -z "${BASE_REF:-}" ] || [ -z "${HEAD_REF:-}" ] || [ -z "${ADR_GLOB:-}" ] || [ -z "${PR_NUMBER:-}" ]; then
   echo "BASE_REF, HEAD_REF, ADR_GLOB, and PR_NUMBER are required" >&2
@@ -40,6 +61,10 @@ case "$BASE_REF$HEAD_REF$ADR_GLOB$PR_URL" in
   exit 1
   ;;
 esac
+
+# git ls-tree and git diff name paths without a leading ./, so match on the
+# same spelling everywhere.
+ADR_GLOB="${ADR_GLOB#./}"
 
 RESERVATION_NS="refs/adr-reservations"
 
@@ -127,7 +152,7 @@ while IFS= read -r adr_file; do
   else
     number_to_files[$adr_number]="${adr_file}"
   fi
-done < <(find . -path "./${ADR_GLOB#./}" -name '*.md' | sed 's|^\./||' | sort)
+done < <(find . -path "./${ADR_GLOB}" -name '*.md' | sed 's|^\./||' | sort)
 
 for adr_number in $(printf '%s\n' "${!number_to_files[@]}" | sort); do
   files_for_number="${number_to_files[$adr_number]}"
@@ -187,10 +212,20 @@ report_added_conflict() {
   conflict_body="${conflict_body}### Number \`$1\` ($3)\n\n- \`$2\` — \`${HEAD_REF}\`\n- $4\n\n"
 }
 
+# True when the PR deletes (or renames away) path $1: it existed where the PR
+# branched and is gone from HEAD. A base file the PR never had (main gained it
+# after the PR branched) is not deleted, so it still collides.
+merge_base=$(git merge-base "origin/${BASE_REF}" HEAD 2>/dev/null || true)
+pr_deletes() {
+  [ -n "$merge_base" ] &&
+    git cat-file -e "${merge_base}:$1" 2>/dev/null &&
+    ! git cat-file -e "HEAD:$1" 2>/dev/null
+}
+
 for n in $(printf '%s\n' "${!added_number_to_file[@]}" | sort); do
   f="${added_number_to_file[$n]}"
   base_f="${base_number_to_file[$n]:-}"
-  if [ -n "$base_f" ] && [ "$base_f" != "$f" ]; then
+  if [ -n "$base_f" ] && [ "$base_f" != "$f" ] && ! pr_deletes "$base_f"; then
     echo "CONFLICT: ADR number ${n} (${f}) is already used on ${BASE_REF} by ${base_f}"
     report_added_conflict "$n" "$f" "used on \`${BASE_REF}\`" "\`${base_f}\` — \`${BASE_REF}\`"
     continue
@@ -206,7 +241,6 @@ for n in $(printf '%s\n' "${!added_number_to_file[@]}" | sort); do
 done
 
 # ── Claim: create-only push of refs/adr-reservations/<NNN> ──────────────────
-reserved=()
 if [ "$has_conflict" = "false" ] && [ "$RESERVE" = "true" ]; then
   for n in $(printf '%s\n' "${!added_number_to_file[@]}" | sort); do
     f="${added_number_to_file[$n]}"
@@ -244,8 +278,7 @@ if [ "$has_conflict" = "false" ] && [ "$RESERVE" = "true" ]; then
 fi
 
 if [ "$has_conflict" = "true" ]; then
-  echo "has_conflict=true" >>"$GITHUB_OUTPUT"
-  echo "reserved=${reserved[*]:-}" >>"$GITHUB_OUTPUT"
+  write_outputs true
 
   # Next free numbers: above everything on the base branch, in the PR's tree,
   # and in refs/adr-reservations/*. Suggestions only; files are never renamed.
@@ -263,7 +296,6 @@ if [ "$has_conflict" = "true" ]; then
   echo "Next free ADR number: $(printf '%03d' "$((max + 1))")"
 
   comment_file=$(mktemp)
-  trap 'rm -f "$comment_file"' EXIT
 
   {
     printf '## ADR Number Conflicts\n\n'
@@ -282,11 +314,8 @@ if [ "$has_conflict" = "true" ]; then
 
   gh pr comment "$PR_NUMBER" --body-file "$comment_file"
 
-  rm -f "$comment_file"
-  trap - EXIT
   exit 1
 fi
 
 echo "No ADR number conflicts found"
-echo "has_conflict=false" >>"$GITHUB_OUTPUT"
-echo "reserved=${reserved[*]:-}" >>"$GITHUB_OUTPUT"
+write_outputs false
