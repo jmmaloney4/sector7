@@ -8,7 +8,7 @@
 # Run: nix shell nixpkgs#jq -c bash test-pipeline.sh
 # Negative control: INCLUDE_JQ=<a store_path-less include.jq> bash test-pipeline.sh must fail.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 include_jq=${INCLUDE_JQ:-$here/include.jq}
 
 fail() {
