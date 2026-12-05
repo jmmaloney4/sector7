@@ -46,10 +46,10 @@ func TestProviderConfigUpgradeV25ToV27NoReplace(t *testing.T) {
 			"version": property.New("0.25.0"),
 		}),
 		Inputs: property.NewMap(map[string]property.Value{
-			"version":                      property.New("0.27.0"),
-			"__pulumi-go-provider-infer":   property.New(true),
-			"kubeconfig":                   property.New("apiVersion: v1\nkind: Config\n").WithSecret(true),
-			"connectToken":                 property.New("vault-connect-token").WithSecret(true),
+			"version":                    property.New("0.27.0"),
+			"__pulumi-go-provider-infer": property.New(true),
+			"kubeconfig":                 property.New("apiVersion: v1\nkind: Config\n").WithSecret(true),
+			"connectToken":               property.New("vault-connect-token").WithSecret(true),
 		}),
 	})
 	if err != nil {
