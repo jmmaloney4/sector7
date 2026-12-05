@@ -2,11 +2,35 @@ package providercfg
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 
 	p "github.com/pulumi/pulumi-go-provider"
 	"github.com/pulumi/pulumi-go-provider/infer"
 )
+
+// TestConfigDiffCoversAllConfigFields fails when a new field is added to Config
+// without updating Config.Diff (or the explicit handled set).
+func TestConfigDiffCoversAllConfigFields(t *testing.T) {
+	t.Parallel()
+	handled := pulumiNamesHandledByConfigDiff()
+	typ := reflect.TypeOf(Config{})
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		tag := field.Tag.Get("pulumi")
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" {
+			t.Fatalf("field %s missing pulumi struct tag", field.Name)
+		}
+		if _, ok := handled[name]; !ok {
+			t.Fatalf("Config.%s (pulumi:%q) is not handled by Diff", field.Name, name)
+		}
+	}
+	if len(handled) != typ.NumField() {
+		t.Fatalf("handled set has %d keys but Config has %d fields", len(handled), typ.NumField())
+	}
+}
 
 func TestConfigDiffNeverReplace(t *testing.T) {
 	t.Parallel()

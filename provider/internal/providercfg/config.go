@@ -73,6 +73,16 @@ func optionalStringEqual(a, b string) bool {
 	return strings.TrimSpace(a) == strings.TrimSpace(b)
 }
 
+// pulumiNamesHandledByConfigDiff lists every Config struct field's pulumi property
+// name that Diff may emit. TestConfigDiffCoversAllConfigFields enforces parity
+// with reflect over Config.
+func pulumiNamesHandledByConfigDiff() map[string]struct{} {
+	return map[string]struct{}{
+		"kubeconfig":   {},
+		"connectToken": {},
+	}
+}
+
 // ResolveDeleteCredentials picks kubeconfig and connectToken for Delete.
 //
 // Precedence (highest last): state checkpoint < Delete OldInputs < SECTOR7_KUBECONFIG
