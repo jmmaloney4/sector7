@@ -39,6 +39,8 @@
  */
 
 import { execFile } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import * as pulumi from "@pulumi/pulumi";
 
 /**
@@ -170,6 +172,35 @@ const defaultOpExec: OpExec = (args, { timeoutMs }) =>
 let opExecOverride: OpExec | undefined;
 
 /**
+ * Whether an executable `op` is on PATH, checked synchronously (the same
+ * lookup `execFile("op")` will make).
+ */
+function opOnPath(): boolean {
+	const name = process.platform === "win32" ? "op.exe" : "op";
+	const path = process.env.PATH;
+	// No PATH at all: execFile falls back to a platform default search we do
+	// not replicate, so we cannot know op is absent. Refuse only when sure.
+	if (path === undefined) {
+		return true;
+	}
+	for (const dir of path.split(delimiter)) {
+		// An empty component (leading, trailing or doubled delimiter) is the
+		// current directory to the execvp-style lookup execFile performs;
+		// skipping it would refuse a program whose read would work.
+		const candidate = join(dir || ".", name);
+		try {
+			accessSync(candidate, constants.X_OK);
+			if (statSync(candidate).isFile()) {
+				return true;
+			}
+		} catch {
+			// Not here; keep looking.
+		}
+	}
+	return false;
+}
+
+/**
  * Test hook: replace how `op` is run for channels subsequently built by
  * {@link getContractChannel}; `undefined` restores the real implementation.
  * Not part of the public surface.
@@ -191,6 +222,10 @@ export function setOpExecForTesting(exec: OpExec | undefined): void {
  * | unset        | unset         | `op` transport (operator's `op` session) |
  * | set          | unset         | throws — partial Connect config          |
  * | unset        | set           | throws — partial Connect config          |
+ *
+ * The `op` transport also throws when no `op` is on PATH (unless a test
+ * double is injected): that read could never succeed, and failing here is the
+ * only place the failure is guaranteed to be printed.
  *
  * A partial Connect configuration is never interpreted as "use op" (or as
  * "not migrated yet"): that would silently turn a typo into a different
@@ -231,6 +266,22 @@ export function getContractChannel(): ContractChannel | undefined {
 			throw new Error(
 				`contract:vault must not start with "-" (it is passed to the op CLI ` +
 					`as an argument).`,
+			);
+		}
+		// Refused here, synchronously, rather than at the first read. A read
+		// fails inside an Output's apply, and under the Pulumi Node host that
+		// rejection can end the program as a bare "run bailed" with no
+		// diagnostic at all (garden#3325: every contract-reading stack's CI
+		// preview exited 1 with nothing printed). A throw during program
+		// setup is always printed.
+		if (!opExecOverride && !opOnPath()) {
+			throw new Error(
+				`contract read impossible on stack ` +
+					`"${pulumi.getProject()}/${pulumi.getStack()}": contract:vault is ` +
+					`"${vault}", no 1Password Connect host or token is configured, and ` +
+					`the 1Password CLI (op) is not on PATH. Run where op is signed in ` +
+					`(or export OP_SERVICE_ACCOUNT_TOKEN with op installed), or set ` +
+					`contract:connectHost + contract:connectToken.`,
 			);
 		}
 		return {
