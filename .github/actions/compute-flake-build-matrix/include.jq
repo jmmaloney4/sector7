@@ -19,6 +19,11 @@ def runs_on:
 map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(.)"))})
 | map(select(.ci_skip != true and (.cached == false or .is_image == true)))
 | map(select((.category | test("^(packages|checks)$")) or .is_image == true))
-| map({category, system, name, flake_attr, store_path}
+# store_path is what affected-filter.sh and warm-gate.sh key on: an entry without one
+# would silently disable both, so it is an error naming the attr, like a bad runner.
+| map({category, system, name, flake_attr,
+       store_path: (if (.store_path | type) == "string" and .store_path != ""
+                    then .store_path
+                    else error("\(.attr): missing store_path") end)}
       + (if .is_image then {is_image: .is_image} else {} end)
       + (if .runs_on != null then {runs_on: .runs_on} else {} end))

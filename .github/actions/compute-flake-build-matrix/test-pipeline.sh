@@ -27,15 +27,17 @@ EOF
 )
 
 # detect: the same programs, in the same order, as main.sh.
+stage_err=$(mktemp)
 matrix=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<"$evals" |
   jq -c -f "$include_jq" |
-  BUILD_FIRST=packages.seed bash "$here/mark-build-first.sh" 2>/dev/null)
+  BUILD_FIRST=packages.seed bash "$here/mark-build-first.sh" 2>"$stage_err") ||
+  fail "detect chain failed: $(cat "$stage_err")"
 [ "$(jq -r 'map(.name) | sort | join(",")' <<<"$matrix")" = "changed,same,seed" ] ||
   fail "detect must keep exactly the uncached targets (got $(jq -c 'map(.name)' <<<"$matrix"))"
 
 # affected filter: the base built `same` and `seed` at the same out paths.
 base=$(mktemp)
-trap 'rm -f "$base"' EXIT
+trap 'rm -f "$base" "$stage_err"' EXIT
 printf '%s' '{"checks.x86_64-linux.same":"/nix/store/bbb-same","checks.x86_64-linux.changed":"/nix/store/zzz-changed","packages.x86_64-linux.seed":"/nix/store/aaa-seed"}' >"$base"
 counts=$(BASE_OUTS=$base bash "$here/affected-filter.sh" <<<"$matrix" 2>&1 >/dev/null)
 kept=$(BASE_OUTS=$base bash "$here/affected-filter.sh" <<<"$matrix" 2>/dev/null)

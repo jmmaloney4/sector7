@@ -26,6 +26,11 @@ want='[{"category":"packages","system":"x","name":"a","flake_attr":".#packages.x
 img="$(jq -c '. + {is_image:true, cached:true, runner:"heavy"}' <<<"$base")"
 [ "$(inc <<<"[$img]" | jq -c '.[0] | [.is_image, .runs_on]')" = '[true,"[\"heavy\"]"]' ] || fail "image hint"
 
+# An entry without an out path is an error naming the attr: the affected filter and the
+# warm gate key on it, and a null would silently turn both off.
+if out="$(inc <<<"[$(jq -c 'del(.store_path)' <<<"$base")]" 2>&1)"; then fail "missing store_path accepted: $out"; fi
+case $out in *"packages.a: missing store_path"*) ;; *) fail "missing store_path error lacks attr: $out" ;; esac
+
 # Skipped and cached entries are still dropped.
 [ "$(inc <<<"[$(jq -c '. + {ci_skip:true, runner:"heavy"}' <<<"$base")]")" = '[]' ] || fail "skip not honoured"
 
