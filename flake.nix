@@ -300,6 +300,9 @@
             bash "$MATRIX_ACTION/test-batch-matrix.sh"
             bash "$MATRIX_ACTION/test-warm-gate.sh"
             bash "$MATRIX_ACTION/test-affected-filter.sh"
+            bash "$MATRIX_ACTION/test-runner-hint.sh"
+            bash "$MATRIX_ACTION/test-mark-build-first.sh"
+            bash "$MATRIX_ACTION/test-pipeline.sh"
             bash "$BUILD_ACTION/test-build-attrs.sh"
             touch $out
           '';

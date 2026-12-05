@@ -1,7 +1,7 @@
 # Build the matrix include array from the annotated outputs (main.sh's first jq).
 # Input : array of {attr, category, system, name, flake_attr, cached, is_image, ci_skip, runner}
-# Output: uncached buildable outputs, plus images, as {category, system, name, flake_attr}
-#         (+ is_image) and, only when `meta.ci.runner` is set, `runs_on`: the runner
+# Output: uncached buildable outputs, plus images, as {category, system, name, flake_attr,
+#         store_path} (+ is_image) and, only when `meta.ci.runner` is set, `runs_on`: the runner
 #         labels as a JSON array string, ready for `fromJson` in nix.yml.
 #
 # meta.ci.runner is a string (one label -> [s]) or a non-empty list of non-empty
@@ -19,6 +19,6 @@ def runs_on:
 map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(.)"))})
 | map(select(.ci_skip != true and (.cached == false or .is_image == true)))
 | map(select((.category | test("^(packages|checks)$")) or .is_image == true))
-| map({category, system, name, flake_attr}
+| map({category, system, name, flake_attr, store_path}
       + (if .is_image then {is_image: .is_image} else {} end)
       + (if .runs_on != null then {runs_on: .runs_on} else {} end))

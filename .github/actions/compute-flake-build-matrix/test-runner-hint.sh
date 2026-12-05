@@ -8,11 +8,11 @@ fail() {
   exit 1
 }
 
-base='{"attr":"packages.a","category":"packages","system":"x","name":"a","flake_attr":".#packages.x.a","cached":false,"is_image":false,"ci_skip":false}'
+base='{"attr":"packages.a","category":"packages","system":"x","name":"a","flake_attr":".#packages.x.a","cached":false,"store_path":"/nix/store/aaa-a","is_image":false,"ci_skip":false}'
 with() { jq -c --argjson r "$1" '. + {runner: $r}' <<<"$base"; }
 
 # No hint (absent or null): byte-identical to the pre-hint output.
-want='[{"category":"packages","system":"x","name":"a","flake_attr":".#packages.x.a"}]'
+want='[{"category":"packages","system":"x","name":"a","flake_attr":".#packages.x.a","store_path":"/nix/store/aaa-a"}]'
 [ "$(inc <<<"[$base]")" = "$want" ] || fail "absent hint changed output"
 [ "$(inc <<<"[$(with null)]")" = "$want" ] || fail "null hint changed output"
 
