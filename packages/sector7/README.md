@@ -243,7 +243,7 @@ Delete (a destroy, or a create-before-delete replace) does not trust a stale kub
 
 1. Provider config: `pulumi config set --secret sector7:kubeconfig …` (and optionally `sector7:connectToken`).
 2. `SECTOR7_KUBECONFIG`: raw kubeconfig YAML in the process environment (kubeconfig only).
-3. Delete `OldInputs`: the kubeconfig and token checkpointed by the last successful create or update.
+3. The delete call's `OldInputs`: the kubeconfig and token checkpointed by the last successful create or update.
 4. State, when nothing above is set.
 
 Identity fields (vault, title, uuid, namespace and so on) always come from state. Create and Update still use the current resource inputs. To destroy or replace an Item whose state still points at a retired API endpoint, set the provider config or export `SECTOR7_KUBECONFIG` for that run, then run `pulumi destroy` or `pulumi up` as usual.
