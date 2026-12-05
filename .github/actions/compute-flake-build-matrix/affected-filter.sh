@@ -4,7 +4,7 @@
 # the base built, so a PR run does not need to: main's run owns it.
 #
 # stdin : the detect include array (JSON), uncached targets only.
-# env   : BASE_OUTS  path to a JSON object {"<category>.<name>": <out path or null>} for
+# env   : BASE_OUTS  path to a JSON object {"<category>.<system>.<name>": <out path or null>} for
 #                    the same targets evaluated at the base commit (base-outs.sh).
 # stdout: the include array without the unchanged targets, in the same order.
 # stderr: one line with the counts.
@@ -17,7 +17,7 @@ set -euo pipefail
 matrix=$(cat)
 out=$(jq -c --slurpfile base "$BASE_OUTS" '
   ($base[0] // {}) as $b
-  | map(select(($b[.category + "." + .name] // null) as $p | $p == null or $p != .store_path))
+  | map(select(($b[.category + "." + .system + "." + .name] // null) as $p | $p == null or $p != .store_path))
 ' <<<"$matrix")
 total=$(jq length <<<"$matrix")
 kept=$(jq length <<<"$out")

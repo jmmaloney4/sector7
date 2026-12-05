@@ -4,7 +4,7 @@
 #
 # stdin : the detect include array (JSON).
 # env   : AFFECTED_BASE  the base commit sha; it is fetched into the current repo.
-# stdout: JSON object {"<category>.<name>": <out path or null>}.
+# stdout: JSON object {"<category>.<system>.<name>": <out path or null>}.
 # exit  : non-zero if the base cannot be fetched or evaluated at all; the caller then
 #         keeps the whole matrix. A single target that is missing at the base, or whose
 #         out path throws, is null (kept), not an error.
@@ -33,7 +33,7 @@ expr='flake: keysFile: let
     r = builtins.tryEval (if t != null && t ? outPath then t.outPath else null);
   in if r.success then r.value else null;
 in builtins.listToAttrs (map (k: {
-  name = k.category + "." + builtins.concatStringsSep "." k.path;
+  name = k.category + "." + k.system + "." + builtins.concatStringsSep "." k.path;
   value = out k;
 }) (builtins.fromJSON (builtins.readFile keysFile)))'
 
