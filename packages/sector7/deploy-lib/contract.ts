@@ -178,10 +178,10 @@ let opExecOverride: OpExec | undefined;
 function opOnPath(): boolean {
 	const name = process.platform === "win32" ? "op.exe" : "op";
 	for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-		if (!dir) {
-			continue;
-		}
-		const candidate = join(dir, name);
+		// An empty component (leading, trailing or doubled delimiter) is the
+		// current directory to the execvp-style lookup execFile performs;
+		// skipping it would refuse a program whose read would work.
+		const candidate = join(dir || ".", name);
 		try {
 			accessSync(candidate, constants.X_OK);
 			if (statSync(candidate).isFile()) {

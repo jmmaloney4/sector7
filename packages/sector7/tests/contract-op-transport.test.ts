@@ -45,7 +45,8 @@ function withPath<T>(withOp: boolean, body: () => T): T {
 	const savedPath = process.env.PATH;
 	try {
 		if (withOp) {
-			const op = join(dir, "op");
+			// Mirror opOnPath(): it looks for op.exe on win32.
+			const op = join(dir, process.platform === "win32" ? "op.exe" : "op");
 			writeFileSync(op, "#!/bin/sh\nexit 99\n");
 			chmodSync(op, 0o755);
 		}
