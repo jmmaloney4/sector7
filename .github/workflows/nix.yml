@@ -56,7 +56,7 @@ on:
         default: ''
         type: string
       priority-runs-on:
-        description: 'Runner label(s) for the two jobs every later job waits on, detect and build-first (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
+        description: 'Runner label(s) for the jobs that gate a run but build little: detect and build-first, which every later job waits on, and the final nix gate verdict (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
         required: false
         default: ''
         type: string
@@ -67,6 +67,11 @@ on:
         type: string
       warm-base-sha:
         description: 'The base commit whose warm status warm-gate reads; pass github.event.pull_request.base.sha. Empty (push runs) skips the gate.'
+        required: false
+        default: ''
+        type: string
+      affected-base:
+        description: 'Build only what a change affects (zeus#6708): drop every target whose out path is the same at this commit, so the base built it already. Pass github.event.pull_request.base.sha on PR runs; empty (default, and push runs) builds the whole uncached matrix. A target missing or failing to evaluate at the base is kept, and a base that cannot be evaluated at all keeps the whole matrix with a warning.'
         required: false
         default: ''
         type: string
@@ -159,13 +164,34 @@ jobs:
           build-first: ${{ inputs.build-first }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
+      # Drop what the change leaves as the base had it (zeus#6708). Main's run owns those.
+      - name: affected filter
+        id: affected
+        shell: 'nix shell nixpkgs#jq -c bash {0}'
+        env:
+          AFFECTED_BASE: ${{ inputs.affected-base }}
+          MATRIX: ${{ steps.compute.outputs.matrix_include }}
+        run: |
+          set -euo pipefail
+          actions=.sector7/.github/actions/compute-flake-build-matrix
+          matrix=$MATRIX
+          if [ -n "$AFFECTED_BASE" ] && [ "$(jq length <<<"$matrix")" -gt 0 ]; then
+            base=$(mktemp)
+            if bash "$actions/base-outs.sh" <<<"$matrix" >"$base"; then
+              matrix=$(BASE_OUTS=$base bash "$actions/affected-filter.sh" <<<"$matrix" 2>"$base.counts")
+              tee -a "$GITHUB_STEP_SUMMARY" <"$base.counts"
+            else
+              echo "::warning title=affected filter off::Could not evaluate the base $AFFECTED_BASE; building the whole uncached matrix."
+            fi
+          fi
+          echo "matrix_include=$(jq -c . <<<"$matrix")" >>"$GITHUB_OUTPUT"
       # Fail fast rather than build what the base is warming right now (zeus#6731).
       - name: warm gate
         if: ${{ inputs.warm-gate != '' && inputs.warm-base-sha != '' }}
         shell: 'nix shell nixpkgs#jq nixpkgs#curl -c bash {0}'
         env:
           WARM_GATE: ${{ inputs.warm-gate }}
-          MATRIX: ${{ steps.compute.outputs.matrix_include }}
+          MATRIX: ${{ steps.affected.outputs.matrix_include }}
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.warm-base-sha }}
           REPO: ${{ inputs.repository }}
@@ -193,7 +219,7 @@ jobs:
           SOLO: ${{ inputs.solo }}
         run: |
           set -euo pipefail
-          matrix='${{ steps.compute.outputs.matrix_include }}'
+          matrix='${{ steps.affected.outputs.matrix_include }}'
           actions=.sector7/.github/actions/compute-flake-build-matrix
           bash "$actions/batch-matrix.sh" <<<"$matrix" | bash "$actions/split-matrix.sh" | tee -a "$GITHUB_OUTPUT"
   build-first:
@@ -312,7 +338,10 @@ jobs:
     name: '✅ nix gate'
     if: ${{ always() }}
     needs: [detect, build-first, build, build-and-push-images]
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    # The verdict needs no Nix and no build capacity, only a runner. On the heavy pool
+    # it queued 55 min behind builds after every build had passed (sector7 run
+    # 47388944401), so a run's verdict arrived last or never; it goes with detect.
+    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
     steps:
       - name: check out sector7 at this workflow's commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

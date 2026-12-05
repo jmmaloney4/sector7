@@ -293,10 +293,13 @@
             bash -n "$MATRIX_ACTION/batch-matrix.sh"
             bash -n "$MATRIX_ACTION/warm-gate.sh"
             bash -n "$MATRIX_ACTION/post-status.sh"
+            bash -n "$MATRIX_ACTION/affected-filter.sh"
+            bash -n "$MATRIX_ACTION/base-outs.sh"
             bash -n "$BUILD_ACTION/build-attrs.sh"
             bash "$MATRIX_ACTION/test-split-matrix.sh"
             bash "$MATRIX_ACTION/test-batch-matrix.sh"
             bash "$MATRIX_ACTION/test-warm-gate.sh"
+            bash "$MATRIX_ACTION/test-affected-filter.sh"
             bash "$BUILD_ACTION/test-build-attrs.sh"
             touch $out
           '';
