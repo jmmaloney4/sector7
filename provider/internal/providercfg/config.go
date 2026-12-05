@@ -70,7 +70,7 @@ func diffRuntimeCredential(diffs map[string]p.PropertyDiff, key, oldVal, newVal 
 }
 
 func optionalStringEqual(a, b string) bool {
-	return strings.TrimSpace(a) == strings.TrimSpace(b)
+	return a == b
 }
 
 // pulumiNamesHandledByConfigDiff lists every Config struct field's pulumi property
