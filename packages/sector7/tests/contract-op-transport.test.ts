@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as pulumi from "@pulumi/pulumi";
@@ -34,6 +34,27 @@ const SECRET = "s3cr3t-value-that-must-never-appear-in-an-error";
 
 function promiseOf<T>(output: pulumi.Output<T>): Promise<T> {
 	return (output as unknown as { promise(): Promise<T> }).promise();
+}
+
+/**
+ * Run `body` with PATH holding only a directory that, when `withOp`, contains
+ * an executable `op` (never run: getContractChannel only looks it up).
+ */
+function withPath<T>(withOp: boolean, body: () => T): T {
+	const dir = mkdtempSync(join(tmpdir(), "contract-op-path-"));
+	const savedPath = process.env.PATH;
+	try {
+		if (withOp) {
+			const op = join(dir, "op");
+			writeFileSync(op, "#!/bin/sh\nexit 99\n");
+			chmodSync(op, 0o755);
+		}
+		process.env.PATH = dir;
+		return body();
+	} finally {
+		process.env.PATH = savedPath;
+		rmSync(dir, { recursive: true, force: true });
+	}
 }
 
 /** An OpExec double that records argv and replays canned results in order. */
@@ -211,16 +232,49 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 
 	it("selects op by default with the real exec when nothing is injected", () => {
 		pulumi.runtime.setAllConfig({ "contract:vault": "tenant-vault" });
-		const t = getContractChannel()?.transport;
+		const t = withPath(true, () => getContractChannel()?.transport);
 		expect(t?.kind).toBe("op");
 		expect(typeof (t as { exec?: unknown }).exec).toBe("function");
+	});
+
+	// garden#3325: a CI runner with no op and no Connect read the contract
+	// inside an Output, and the preview bailed with nothing printed. The
+	// channel now refuses up front, naming the stack and the vault. The
+	// control: the same config with op on PATH resolves.
+	it("refuses synchronously, naming stack and vault, when op is not on PATH", () => {
+		pulumi.runtime.setAllConfig({ "contract:vault": "tenant-vault" });
+		expect(() => withPath(false, () => getContractChannel())).toThrow(
+			/contract read impossible on stack "project\/stack": contract:vault is "tenant-vault".*op\) is not on PATH/,
+		);
+		expect(withPath(true, () => getContractChannel())?.transport.kind).toBe(
+			"op",
+		);
+	});
+
+	it("does not look for op when Connect is configured or a double is injected", () => {
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": "https://c.example",
+			"contract:connectToken": "t",
+		});
+		expect(withPath(false, () => getContractChannel())?.transport.kind).toBe(
+			"connect",
+		);
+		const { exec } = fakeOp(ok(OP_ITEM));
+		setOpExecForTesting(exec);
+		pulumi.runtime.setAllConfig({ "contract:vault": VAULT_ID });
+		expect(withPath(false, () => getContractChannel())?.transport.kind).toBe(
+			"op",
+		);
 	});
 
 	it("treats blank Connect env vars as unset (op), not as partial config", () => {
 		pulumi.runtime.setAllConfig({ "contract:vault": VAULT_ID });
 		process.env.OP_CONNECT_HOST = "  \n";
 		process.env.OP_CONNECT_TOKEN = "";
-		expect(getContractChannel()?.transport.kind).toBe("op");
+		expect(withPath(true, () => getContractChannel())?.transport.kind).toBe(
+			"op",
+		);
 	});
 
 	it.each([
@@ -538,7 +592,9 @@ describe("op transport failures (each specific, none leaking values)", () => {
 		const savedPath = process.env.PATH;
 		try {
 			pulumi.runtime.setAllConfig({ "contract:vault": VAULT_ID });
-			const channel = getContractChannel();
+			// op is on PATH when the channel is built (so it builds), then gone
+			// by the time of the read: the read-time path still reports it.
+			const channel = withPath(true, () => getContractChannel());
 			process.env.PATH = empty;
 			await expect(
 				readContractItemAsync(
