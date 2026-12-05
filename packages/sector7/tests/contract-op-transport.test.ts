@@ -252,6 +252,19 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 		);
 	});
 
+	// With PATH unset, execFile searches a platform default we do not mirror,
+	// so the channel cannot know op is absent and must not refuse.
+	it("does not refuse when PATH is unset", () => {
+		pulumi.runtime.setAllConfig({ "contract:vault": "tenant-vault" });
+		const savedPath = process.env.PATH;
+		try {
+			delete process.env.PATH;
+			expect(getContractChannel()?.transport.kind).toBe("op");
+		} finally {
+			process.env.PATH = savedPath;
+		}
+	});
+
 	it("does not look for op when Connect is configured or a double is injected", () => {
 		pulumi.runtime.setAllConfig({
 			"contract:vault": VAULT_ID,

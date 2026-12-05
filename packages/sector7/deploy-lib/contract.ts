@@ -177,7 +177,13 @@ let opExecOverride: OpExec | undefined;
  */
 function opOnPath(): boolean {
 	const name = process.platform === "win32" ? "op.exe" : "op";
-	for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+	const path = process.env.PATH;
+	// No PATH at all: execFile falls back to a platform default search we do
+	// not replicate, so we cannot know op is absent. Refuse only when sure.
+	if (path === undefined) {
+		return true;
+	}
+	for (const dir of path.split(delimiter)) {
 		// An empty component (leading, trailing or doubled delimiter) is the
 		// current directory to the execvp-style lookup execFile performs;
 		// skipping it would refuse a program whose read would work.
