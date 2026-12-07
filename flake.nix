@@ -303,7 +303,23 @@
             bash "$MATRIX_ACTION/test-runner-hint.sh"
             bash "$MATRIX_ACTION/test-mark-build-first.sh"
             bash "$MATRIX_ACTION/test-pipeline.sh"
+            bash -n "$MATRIX_ACTION/listed-images.sh"
+            bash "$MATRIX_ACTION/test-listed-images.sh"
             bash "$BUILD_ACTION/test-build-attrs.sh"
+            touch $out
+          '';
+
+        # push-nix-image: a content-tagged image already in the registry is neither
+        # built nor pushed, the default keeps the caller's tags only, and the
+        # registry password never reaches a command line.
+        checks.gha-push-nix-image =
+          pkgs.runCommand "gha-push-nix-image" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.findutils pkgs.gnugrep];
+            PUSH_ACTION = "${./.github/actions/push-nix-image}";
+          } ''
+            set -euo pipefail
+            bash -n "$PUSH_ACTION/main.sh"
+            bash "$PUSH_ACTION/test-main.sh"
             touch $out
           '';
 
