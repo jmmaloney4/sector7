@@ -115,7 +115,7 @@ run 'not json' code
 # A failed preview names its cause (garden#3325): the --diff display drops the program's
 # diagnostics, so main.sh prints the error ones from a JSON preview and keeps the status.
 failed='{"changeSummary":{"same":3},"diagnostics":[
-  {"urn":"urn:pulumi:prod::p::sector7:index:NixOutput::img-build","severity":"error","message":"NixOutput: failed to evaluate drvPath\n<{%fg 1%}>error:<{%reset%}> 100% broken\n"},
+  {"urn":"urn:pulumi:prod::p::sector7:index:NixOutput::img-build","severity":"error","message":"NixOutput: failed to evaluate drvPath\n<{%fg 1%}>error:<{%reset%}> 100% broken\u001b[0m\u001b[K\n"},
   {"severity":"info#err","message":"    at resolveDrvPathTrigger (nix-output.js:170:11)"},
   {"severity":"info","message":"MARKER-info"},
   {"severity":"warning","message":"MARKER-warning"}],

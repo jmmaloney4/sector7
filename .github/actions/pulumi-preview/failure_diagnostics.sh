@@ -13,7 +13,7 @@
 set -euo pipefail
 jq -re --arg title "$2" '
   def annot: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
-  def strip: gsub("<\\{%[^%]*%\\}>"; "") | gsub("\u001b\\[[0-9;]*m"; "") | rtrimstr("\n");
+  def strip: gsub("<\\{%[^%]*%\\}>"; "") | gsub("\u001b\\[[0-9;?]*[@-~]"; "") | rtrimstr("\n");
   [ (.diagnostics // [])[]
     | select(type == "object" and (.severity == "error" or .severity == "info#err"))
     | (.message // "" | strings | strip) as $m
