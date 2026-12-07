@@ -140,6 +140,29 @@ describe("commandMarker", () => {
 // The update path is covered at the commandMarker level above: on an update the
 // component's own registerOutputs rejects inside the SDK, which a test cannot
 // handle without masking every unhandled rejection.
+describe("commandMarker matching", () => {
+	beforeEach(() => mock(true));
+
+	it("finds the marker after a stderr fragment on the same line, as before", async () => {
+		stdoutFor = () => "pushing… DIGEST_OUTPUT:sha256:abc123\n";
+		const r = new Stdout("midline");
+		const got = await settle(
+			commandMarker(r.stdout, "DIGEST_OUTPUT", /sha256:[a-f0-9]+/, r, "t"),
+		);
+		expect(got).toEqual({ known: true, value: "sha256:abc123" });
+	});
+
+	it("does not take an empty store path", async () => {
+		stdoutFor = () => "STORE_PATH_OUTPUT:\n";
+		const r = new Stdout("empty");
+		const got = await settle(
+			commandMarker(r.stdout, "STORE_PATH_OUTPUT", /\S+/, r, "t"),
+		);
+		expect(got.known).toBe(false);
+		expect(warn).toHaveBeenCalled();
+	});
+});
+
 describe("NixImage with a stored push stdout that lacks DIGEST_OUTPUT", () => {
 	function image(name: string): NixImage {
 		const repoRoot = makeFlakeRoot();

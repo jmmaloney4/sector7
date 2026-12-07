@@ -4,8 +4,9 @@ import * as pulumi from "@pulumi/pulumi";
  * Read a protocol value (`DIGEST_OUTPUT:…`, `STORE_PATH_OUTPUT:…`) from a
  * script-backed Command's stdout.
  *
- * The value is the rest of the first line that starts with `${marker}:` and
- * matches `value`. When there is no such line:
+ * The value is the first match of `value` right after `${marker}:`, anywhere
+ * in stdout: the scripts merge stderr into stdout, so a stderr fragment with
+ * no newline can precede the marker on its line. When there is none:
  *
  * - **preview**: warns against `resource` and yields an unknown. A preview
  *   reads an unchanged Command's stdout from state, which the next update may
@@ -24,7 +25,7 @@ export function commandMarker(
 	resource: pulumi.Resource,
 	what: string,
 ): pulumi.Output<string> {
-	const pattern = new RegExp(`^${marker}:(${value.source})`, "m");
+	const pattern = new RegExp(`${marker}:(${value.source})`);
 	return stdout.apply((out): pulumi.Output<string> => {
 		const match = (out ?? "").trim().match(pattern);
 		if (match) {

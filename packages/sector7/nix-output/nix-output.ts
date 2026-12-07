@@ -484,7 +484,7 @@ export class NixOutput extends pulumi.ComponentResource {
 				: commandMarker(
 						cmd.stdout,
 						"STORE_PATH_OUTPUT",
-						/[^\r\n]*/,
+						/\S+/,
 						cmd,
 						`NixOutput(${name})`,
 					);
