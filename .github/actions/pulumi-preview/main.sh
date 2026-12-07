@@ -45,15 +45,32 @@ export DEVSHELL_QUIET=1
 
 mkdir -p previews ok
 
-# Human-readable diff output
-nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --diff "${refresh_args[@]}" | tee "previews/${safe_name}.txt"
-
-# Optional JSON, tolerate failure to keep previews robust. The raw document holds every
-# output in plaintext, secrets included, so it stays outside previews/ (which is uploaded
-# as an artifact) and is deleted here; previews/ gets only its redacted derivative.
+# The raw JSON document holds every output in plaintext, secrets included, so it stays
+# outside previews/ (which is uploaded as an artifact) and is deleted on exit; previews/
+# gets only its redacted derivative.
 raw_dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pulumi-preview.XXXXXX")
 trap 'rm -rf "$raw_dir"' EXIT
 raw_json="$raw_dir/${safe_name}.json"
+
+# Human-readable diff output
+set +e
+nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --diff "${refresh_args[@]}" | tee "previews/${safe_name}.txt"
+preview_rc=${PIPESTATUS[0]}
+set -e
+
+# The --diff display does not render the program's diagnostics, so a failed preview
+# says nothing about why (garden#3325: 14 stacks failed for weeks as "run bailed").
+# Name the cause from a JSON preview, then fail with the original status.
+if [[ $preview_rc -ne 0 ]]; then
+  title="pulumi preview failed ($project, $stack)"
+  nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --json "${refresh_args[@]}" >"$raw_json" || true
+  if ! nix develop .#ci-pulumi --command bash "$GITHUB_ACTION_PATH/failure_diagnostics.sh" "$raw_json" "$title"; then
+    echo "::error title=$title::the preview exited $preview_rc and reported no error diagnostic; rerun it with --logflow -v=5 (never -v=9, which prints secrets)"
+  fi
+  exit "$preview_rc"
+fi
+
+# Optional JSON, tolerate failure to keep previews robust.
 if nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --json "${refresh_args[@]}" >"$raw_json"; then
   :
 else
