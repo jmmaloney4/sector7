@@ -28,7 +28,8 @@ shift 3
 exec "$@"
 EOF
 } >"$tmp/bin/nix"
-# Records its arguments. --json prints $STUB_JSON, or fails when it is unset.
+# Records its arguments. --json prints $STUB_JSON, or fails when it is unset; the text
+# preview exits $STUB_TEXT_RC, and a JSON preview after a failed one exits 1 too.
 {
   echo "$shebang"
   cat <<'EOF'
@@ -37,8 +38,12 @@ case " $* " in
 *" --json "*)
   [[ -n ${STUB_JSON:-} ]] || exit 1
   printf '%s\n' "$STUB_JSON"
+  [[ ${STUB_TEXT_RC:-0} == 0 ]] || exit 1
   ;;
-*) echo "text preview" ;;
+*)
+  echo "text preview"
+  exit "${STUB_TEXT_RC:-0}"
+  ;;
 esac
 EOF
 } >"$tmp/bin/pulumi"
@@ -53,7 +58,7 @@ run() {
     PATH="$tmp/bin:$PATH" PROJECT=deploy/app STACK=prod RUNNER_TEMP="$tmp/rt" \
       GITHUB_ACTION_PATH="$action" GITHUB_OUTPUT="$tmp/run/out" \
       STUB_LOG="$tmp/run/log" STUB_JSON="$1" DRIFT_MODE="$2" \
-      NO_REFRESH_PROJECTS="${3:-}" bash "$action/main.sh"
+      NO_REFRESH_PROJECTS="${3:-}" STUB_TEXT_RC="${STUB_TEXT_RC:-0}" bash "$action/main.sh"
   ) >"$tmp/stdout" 2>&1
 }
 
@@ -106,6 +111,34 @@ bad=$(jq -r '[paths | .[] | strings | select(IN("outputs", "oldState", "newState
 # A failed JSON preview uploads no JSON at all, rather than a partial raw one.
 run 'not json' code
 [[ ! -e "$tmp/run/previews/deploy__app.json" ]] || fail "unparseable preview JSON must not be uploaded"
+
+# A failed preview names its cause (garden#3325): the --diff display drops the program's
+# diagnostics, so main.sh prints the error ones from a JSON preview and keeps the status.
+failed='{"changeSummary":{"same":3},"diagnostics":[
+  {"urn":"urn:pulumi:prod::p::sector7:index:NixOutput::img-build","severity":"error","message":"NixOutput: failed to evaluate drvPath\n<{%fg 1%}>error:<{%reset%}> 100% broken\u001b[0m\u001b[K\n"},
+  {"severity":"info#err","message":"    at resolveDrvPathTrigger (nix-output.js:170:11)"},
+  {"severity":"info","message":"MARKER-info"},
+  {"severity":"warning","message":"MARKER-warning"}],
+  "steps":[{"op":"read","oldState":{"outputs":{"kubeconfig":"MARKER-secret"}}}]}'
+if STUB_TEXT_RC=32 run "$failed" code; then fail "a failed preview must fail main.sh"; fi
+grep -q '^::error title=pulumi preview failed for deploy/app (prod)::img-build: NixOutput: failed to evaluate drvPath%0Aerror: 100%25 broken$' "$tmp/stdout" ||
+  fail "the error diagnostic is not annotated: $(cat "$tmp/stdout")"
+grep -q '^::error title=pulumi preview failed for deploy/app (prod)::    at resolveDrvPathTrigger' "$tmp/stdout" ||
+  fail "program stderr (info#err) is not annotated: $(cat "$tmp/stdout")"
+# GitHub splits workflow-command properties on `,` and `:`, so the title holds neither.
+! grep -qE '^::error title=[^:]*,' "$tmp/stdout" || fail "an annotation title holds a comma: $(grep '^::error' "$tmp/stdout")"
+! grep -q MARKER "$tmp/stdout" || fail "a failed preview printed more than its error diagnostics: $(grep MARKER "$tmp/stdout")"
+[[ -z $(ls -A "$tmp/rt") ]] || fail "a failed preview must delete the raw JSON from RUNNER_TEMP"
+[[ ! -e "$tmp/run/ok/deploy__app.json" ]] || fail "a failed preview must not write the OK marker"
+# Without a readable diagnostic it still says it has none, rather than nothing.
+if STUB_TEXT_RC=32 run 'not json' code; then fail "a failed preview must fail main.sh"; fi
+grep -q '^::error title=pulumi preview failed for deploy/app (prod)::the preview exited 32 and reported no error diagnostic' "$tmp/stdout" ||
+  fail "a diagnostic-less failure is silent: $(cat "$tmp/stdout")"
+if STUB_TEXT_RC=1 run '{"diagnostics":[{"severity":"info","message":"x"}]}' code; then fail "rc"; fi
+grep -q 'exited 1 and reported no error diagnostic' "$tmp/stdout" || fail "info-only diagnostics must count as none: $(cat "$tmp/stdout")"
+# NEGATIVE CONTROL: a successful preview with the same diagnostics annotates nothing.
+run "$failed" code || fail "main.sh failed: $(cat "$tmp/stdout")"
+! grep -q '::error' "$tmp/stdout" || fail "a successful preview must not annotate errors"
 
 run '{"changeSummary":{"same":1}}' off
 ! grep -q -- --refresh "$tmp/run/log" || fail "off must not refresh"
