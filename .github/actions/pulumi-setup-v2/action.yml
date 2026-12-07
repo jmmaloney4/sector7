@@ -64,7 +64,8 @@ runs:
     - id: gcloud
       shell: bash
       run: |
-        if nix develop .#ci-pulumi --command bash -c 'command -v gcloud && command -v gke-gcloud-auth-plugin' >/dev/null 2>&1; then
+        # Only the probe's own output is silenced: an evaluation error still shows.
+        if nix develop .#ci-pulumi --command bash -c 'command -v gcloud && command -v gke-gcloud-auth-plugin' >/dev/null; then
           echo "from-nix=true" >> "$GITHUB_OUTPUT"
         else
           echo "::warning title=gcloud installed per job::.#ci-pulumi has no gcloud and gke-gcloud-auth-plugin (or did not evaluate), so setup-gcloud downloads the Cloud SDK on every job (seven#1068). Add (google-cloud-sdk.withExtraComponents [google-cloud-sdk.components.gke-gcloud-auth-plugin]) to the devshell."
