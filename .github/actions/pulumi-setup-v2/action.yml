@@ -53,7 +53,25 @@ runs:
       with:
         workload_identity_provider: ${{ inputs.google_workload_identity_provider }}
         service_account: ${{ inputs.google_service_account_email }}
-    - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+    # setup-gcloud downloads and unpacks the whole Cloud SDK, then installs
+    # gke-gcloud-auth-plugin into it, inside the runner's writable layer on
+    # every job: ~4 min, and with pnpm the bulk of a zeus preview job's ~2.6 GB
+    # of SSD writes (seven#1068). Every Pulumi command runs inside
+    # `nix develop .#ci-pulumi`, whose PATH puts the devshell's gcloud first,
+    # so when the devshell ships both binaries that copy is never used. gcloud
+    # authenticates from the CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE the auth
+    # step exports. A devshell without them keeps the per-job install, and says so.
+    - id: gcloud
+      shell: bash
+      run: |
+        if nix develop .#ci-pulumi --command bash -c 'command -v gcloud && command -v gke-gcloud-auth-plugin' >/dev/null 2>&1; then
+          echo "from-nix=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning title=gcloud installed per job::.#ci-pulumi has no gcloud and gke-gcloud-auth-plugin (or did not evaluate), so setup-gcloud downloads the Cloud SDK on every job (seven#1068). Add (google-cloud-sdk.withExtraComponents [google-cloud-sdk.components.gke-gcloud-auth-plugin]) to the devshell."
+          echo "from-nix=false" >> "$GITHUB_OUTPUT"
+        fi
+    - if: steps.gcloud.outputs.from-nix != 'true'
+      uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       with:
         install_components: gke-gcloud-auth-plugin
     - shell: bash
