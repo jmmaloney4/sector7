@@ -62,7 +62,8 @@ set -e
 # says nothing about why (garden#3325: 14 stacks failed for weeks as "run bailed").
 # Name the cause from a JSON preview, then fail with the original status.
 if [[ $preview_rc -ne 0 ]]; then
-  title="pulumi preview failed ($project, $stack)"
+  # No `,` or `:`: GitHub splits workflow-command properties on them.
+  title="pulumi preview failed for $project ($stack)"
   nix develop .#ci-pulumi --command pulumi preview -C "$project" --stack "$stack" --non-interactive --json "${refresh_args[@]}" >"$raw_json" || true
   if ! nix develop .#ci-pulumi --command bash "$GITHUB_ACTION_PATH/failure_diagnostics.sh" "$raw_json" "$title"; then
     echo "::error title=$title::the preview exited $preview_rc and reported no error diagnostic; rerun it with --logflow -v=5 (never -v=9, which prints secrets)"

@@ -121,16 +121,18 @@ failed='{"changeSummary":{"same":3},"diagnostics":[
   {"severity":"warning","message":"MARKER-warning"}],
   "steps":[{"op":"read","oldState":{"outputs":{"kubeconfig":"MARKER-secret"}}}]}'
 if STUB_TEXT_RC=32 run "$failed" code; then fail "a failed preview must fail main.sh"; fi
-grep -q '^::error title=pulumi preview failed (deploy/app, prod)::img-build: NixOutput: failed to evaluate drvPath%0Aerror: 100%25 broken$' "$tmp/stdout" ||
+grep -q '^::error title=pulumi preview failed for deploy/app (prod)::img-build: NixOutput: failed to evaluate drvPath%0Aerror: 100%25 broken$' "$tmp/stdout" ||
   fail "the error diagnostic is not annotated: $(cat "$tmp/stdout")"
-grep -q '^::error title=pulumi preview failed (deploy/app, prod)::    at resolveDrvPathTrigger' "$tmp/stdout" ||
+grep -q '^::error title=pulumi preview failed for deploy/app (prod)::    at resolveDrvPathTrigger' "$tmp/stdout" ||
   fail "program stderr (info#err) is not annotated: $(cat "$tmp/stdout")"
+# GitHub splits workflow-command properties on `,` and `:`, so the title holds neither.
+! grep -qE '^::error title=[^:]*,' "$tmp/stdout" || fail "an annotation title holds a comma: $(grep '^::error' "$tmp/stdout")"
 ! grep -q MARKER "$tmp/stdout" || fail "a failed preview printed more than its error diagnostics: $(grep MARKER "$tmp/stdout")"
 [[ -z $(ls -A "$tmp/rt") ]] || fail "a failed preview must delete the raw JSON from RUNNER_TEMP"
 [[ ! -e "$tmp/run/ok/deploy__app.json" ]] || fail "a failed preview must not write the OK marker"
 # Without a readable diagnostic it still says it has none, rather than nothing.
 if STUB_TEXT_RC=32 run 'not json' code; then fail "a failed preview must fail main.sh"; fi
-grep -q '^::error title=pulumi preview failed (deploy/app, prod)::the preview exited 32 and reported no error diagnostic' "$tmp/stdout" ||
+grep -q '^::error title=pulumi preview failed for deploy/app (prod)::the preview exited 32 and reported no error diagnostic' "$tmp/stdout" ||
   fail "a diagnostic-less failure is silent: $(cat "$tmp/stdout")"
 if STUB_TEXT_RC=1 run '{"diagnostics":[{"severity":"info","message":"x"}]}' code; then fail "rc"; fi
 grep -q 'exited 1 and reported no error diagnostic' "$tmp/stdout" || fail "info-only diagnostics must count as none: $(cat "$tmp/stdout")"
