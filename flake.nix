@@ -309,11 +309,12 @@
             touch $out
           '';
 
+        # Not named `*-image`: detect would take a check of that name for an image to push.
         # push-nix-image: a content-tagged image already in the registry is neither
         # built nor pushed, the default keeps the caller's tags only, and the
         # registry password never reaches a command line.
-        checks.gha-push-nix-image =
-          pkgs.runCommand "gha-push-nix-image" {
+        checks.gha-push-nix-image-action =
+          pkgs.runCommand "gha-push-nix-image-action" {
             nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.findutils pkgs.gnugrep];
             PUSH_ACTION = "${./.github/actions/push-nix-image}";
           } ''
