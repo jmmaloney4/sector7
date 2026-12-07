@@ -11,6 +11,7 @@ import { join } from "node:path";
 import * as command from "@pulumi/command";
 import * as pulumi from "@pulumi/pulumi";
 import { getScriptPath } from "../scripts/index.ts";
+import { commandMarker } from "./command-marker.ts";
 import {
 	describeRepoProvenance,
 	resolveRepoProvenance,
@@ -432,9 +433,18 @@ export class NixOutput extends pulumi.ComponentResource {
 			changeDetection === "drv"
 				? pulumi
 						.all([repoRootReady, args.nixAttr])
-						.apply(([repoRoot, nixAttr]) =>
-							resolveDrvPathTrigger(repoRoot, nixAttr),
-						)
+						.apply(([repoRoot, nixAttr]) => {
+							try {
+								return resolveDrvPathTrigger(repoRoot, nixAttr);
+							} catch (error) {
+								// Logged here: the throw alone is lost when a stack export
+								// is its only consumer (see command-marker.ts).
+								const message =
+									error instanceof Error ? error.message : String(error);
+								pulumi.log.error(message, this);
+								throw new pulumi.RunError(message);
+							}
+						})
 				: undefined;
 
 		// String repoRoot (every known caller): keep `nixAttr` as the trigger
@@ -471,7 +481,13 @@ export class NixOutput extends pulumi.ComponentResource {
 		this.storePath =
 			eagerStorePath !== undefined
 				? pulumi.output(eagerStorePath)
-				: cmd.stdout.apply((stdout: string) => parseStorePath(stdout, name));
+				: commandMarker(
+						cmd.stdout,
+						"STORE_PATH_OUTPUT",
+						/[^\r\n]*/,
+						cmd,
+						`NixOutput(${name})`,
+					);
 
 		this.registerOutputs({
 			storePath: this.storePath,

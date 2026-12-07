@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as command from "@pulumi/command";
 import * as pulumi from "@pulumi/pulumi";
+import { commandMarker } from "../nix-output/command-marker.ts";
 import { NixOutput } from "../nix-output/nix-output.ts";
 import { resolveRepoProvenance } from "../nix-output/repo-provenance.ts";
 import { getScriptPath } from "../scripts/index.ts";
@@ -168,15 +169,13 @@ export class NixImage extends pulumi.ComponentResource {
 				{ parent: this },
 			);
 
-			this.digest = resolveCmd.stdout.apply((stdout: string) => {
-				const match = stdout.trim().match(/DIGEST_OUTPUT:(sha256:[a-f0-9]+)/);
-				if (!match) {
-					throw new Error(
-						`Could not parse DIGEST_OUTPUT from resolve output for ${name}`,
-					);
-				}
-				return match[1];
-			});
+			this.digest = commandMarker(
+				resolveCmd.stdout,
+				"DIGEST_OUTPUT",
+				/sha256:[a-f0-9]+/,
+				resolveCmd,
+				`NixImage(${name}) resolve`,
+			);
 			this.imageRef = pulumi.interpolate`${args.artifactRegistryUrl}/${args.imageName}@${this.digest}`;
 			const provenance = pulumi
 				.output(args.repoRoot)
@@ -229,15 +228,13 @@ export class NixImage extends pulumi.ComponentResource {
 			);
 			pushGroup?.register(pushCmd);
 
-			this.digest = pushCmd.stdout.apply((stdout: string) => {
-				const match = stdout.trim().match(/DIGEST_OUTPUT:(sha256:[a-f0-9]+)/);
-				if (!match) {
-					throw new Error(
-						`Could not parse DIGEST_OUTPUT from push output for ${name}`,
-					);
-				}
-				return match[1];
-			});
+			this.digest = commandMarker(
+				pushCmd.stdout,
+				"DIGEST_OUTPUT",
+				/sha256:[a-f0-9]+/,
+				pushCmd,
+				`NixImage(${name}) push`,
+			);
 			this.imageRef = pulumi.interpolate`${args.artifactRegistryUrl}/${args.imageName}@${this.digest}`;
 			this.gitSha = nixOutput.gitSha;
 			this.gitDirty = nixOutput.gitDirty;
