@@ -99,7 +99,7 @@ fi
 echo "Building Nix image: ${ATTR}"
 phase_start=$SECONDS
 # Build the image once
-nix build "${ATTR}" -L "${nix_opts[@]}"
+nix build "${ATTR}" -L ${nix_opts[@]+"${nix_opts[@]}"}
 build_s=$((SECONDS - phase_start))
 
 IFS=',' read -ra TAG_ARRAY <<<"$TAGS"
@@ -116,7 +116,7 @@ for tag in "${TAG_ARRAY[@]}"; do
   dest="docker://${REPO}:${tag}"
   echo "Pushing to: ${dest}"
 
-  nix run "${ATTR}.passthru.copyTo" "${nix_opts[@]}" -- \
+  nix run "${ATTR}.passthru.copyTo" ${nix_opts[@]+"${nix_opts[@]}"} -- \
     "${dest}" \
     --dest-authfile "${authfile}"
 

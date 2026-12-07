@@ -241,7 +241,11 @@ jobs:
         shell: 'nix shell nixpkgs#jq -c bash {0}'
         env:
           IMAGE_LISTS: ${{ inputs.image-lists }}
-        run: bash .sector7/.github/actions/compute-flake-build-matrix/listed-images.sh | tee -a "$GITHUB_OUTPUT"
+          IMAGES_ONLY: ${{ inputs.images-only }}
+        # pipefail: a refused list must fail detect, not pass through tee as "no images".
+        run: |
+          set -euo pipefail
+          bash .sector7/.github/actions/compute-flake-build-matrix/listed-images.sh | tee -a "$GITHUB_OUTPUT"
   build-first:
     # Stage 1: the caller's `build-first` targets (shared, expensive derivations).
     # Empty unless the caller sets that input. See the input's description.
