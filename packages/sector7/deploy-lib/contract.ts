@@ -305,6 +305,21 @@ function normalizeConnectHost(host: string): string {
 				"with the connect token, not URL credentials. Remove them.",
 		);
 	}
+	// A Connect host is scheme + host + optional port — plus, deliberately, a
+	// path prefix (a reverse-proxied Connect; the reader joins the API paths
+	// onto it). A query or fragment is never usable: the reader appends the
+	// API paths itself, so a `?` swallows them and a `#` truncates the URL,
+	// and both fail at the first fetch. A path starting with `//` is a
+	// double-scheme paste (`https://wss://host` parses to host `wss`, path
+	// `//host`) and fails the same way.
+	if (url.search !== "" || url.hash !== "" || url.pathname.startsWith("//")) {
+		throw new Error(
+			`contract:connectHost ${url.protocol}//${url.host} must be a base ` +
+				`URL — scheme, host, optional port, at most a path prefix. A query ` +
+				`or fragment cannot carry the Connect API paths the reader appends, ` +
+				`and would misroute every request.`,
+		);
+	}
 	return withScheme;
 }
 

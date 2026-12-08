@@ -233,7 +233,10 @@ today: `new k8s.Provider("k8s-platform", { kubeconfig, enablePatchForce })`.
   but is not a service name). URL user info is refused outright: the
   connect token is the credential, and a `user:secret@` spelling would
   otherwise leak through error output; host errors echo `protocol//host`
-  only, never the configured value.
+  only, never the configured value. A query or fragment (or a `//`-leading
+  path, the double-scheme paste) is refused too — the reader appends the
+  API paths itself — while a path prefix stays honored for a
+  reverse-proxied Connect.
 - No credential material is written anywhere by this module — it is
   read-only against Connect.
 - Error messages include vault/item/field *names*, never values. On the `op`

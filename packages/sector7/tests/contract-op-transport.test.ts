@@ -485,6 +485,42 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 		expect(message).not.toContain("user:");
 	});
 
+	// The reader appends the Connect API paths to the host string itself, so
+	// a query or fragment in the configured value misroutes every request
+	// (a `?` swallows the appended path, a `#` truncates the URL) and only
+	// fails at the first fetch — the late failure this chokepoint exists to
+	// prevent. A path prefix, by contrast, joins deliberately (a
+	// reverse-proxied Connect) and stays allowed.
+	it.each([
+		["a query", "https://c.example?proxy=true"],
+		["a fragment", "https://c.example#connect"],
+		[
+			"a double-scheme paste (parses as host `wss`, path `//host`)",
+			"https://wss://host",
+		],
+	])("refuses a Connect host that is not a usable base URL: %s", (_name, host) => {
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": host,
+			"contract:connectToken": "t",
+		});
+		expect(() => getContractChannel()).toThrow(
+			/must be a base URL — scheme, host, optional port/,
+		);
+	});
+
+	it("keeps accepting a path prefix (a reverse-proxied Connect), verbatim", () => {
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": "https://connect.example.com/1password",
+			"contract:connectToken": "t",
+		});
+		expect(getContractChannel()?.transport).toMatchObject({
+			kind: "connect",
+			host: "https://connect.example.com/1password",
+		});
+	});
+
 	it("refuses a vault that op would parse as a flag", () => {
 		pulumi.runtime.setAllConfig({ "contract:vault": "--account=evil" });
 		expect(() => getContractChannel()).toThrow(/must not start with "-"/);
