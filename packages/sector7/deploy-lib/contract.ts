@@ -241,11 +241,16 @@ const CLUSTER_LOCAL_SERVICE_SUFFIXES = [".svc", ".svc.cluster.local"] as const;
  * string. A raw-string suffix match would be defeated by a userinfo trick
  * (`http://a.svc@evil.com` parses to host `evil.com`), an embedded port, a
  * bare label (`svc` — a dot must precede the suffix), a trailing dot
- * (`x.svc.` is a different name), or mixed case.
+ * (`x.svc.` is a different name), or mixed case. A non-empty label must
+ * precede the suffix: `.svc` and `x..svc` parse, but are not names anything
+ * will resolve.
  */
 function isClusterLocalServiceName(hostname: string): boolean {
-	return CLUSTER_LOCAL_SERVICE_SUFFIXES.some((suffix) =>
-		hostname.endsWith(suffix),
+	return CLUSTER_LOCAL_SERVICE_SUFFIXES.some(
+		(suffix) =>
+			hostname.length > suffix.length &&
+			hostname.endsWith(suffix) &&
+			hostname[hostname.length - suffix.length - 1] !== ".",
 	);
 }
 
@@ -268,22 +273,36 @@ function normalizeConnectHost(host: string): string {
 		// Refused here, synchronously: the same input would fail the first
 		// fetch's own URL parse inside an Output's apply, where the Pulumi
 		// Node host can end the program as a bare "run bailed" with nothing
-		// printed (garden#3325).
+		// printed (garden#3325). The offending value is not echoed: this
+		// module's errors carry names, never values.
 		throw new Error(
-			`contract:connectHost "${withScheme}" is not a valid URL. Set a ` +
-				`1Password Connect base URL, e.g. https://connect.example.com, or ` +
-				`http://connect.1password.svc:8080 for an in-cluster Connect.`,
+			"contract:connectHost is not a valid URL (after defaulting a " +
+				"schemeless host to https). Set a 1Password Connect base URL, " +
+				"e.g. https://connect.example.com, or " +
+				"http://connect.1password.svc:8080 for an in-cluster Connect.",
 		);
 	}
+	// Errors below echo `protocol//host` (no userinfo, no path) for the same
+	// reason: a `user:secret@` spelling in the configured value must not
+	// reach Pulumi output.
 	if (url.protocol === "http:" && !isClusterLocalServiceName(url.hostname)) {
 		throw new Error(
-			`contract:connectHost "${withScheme}" is cleartext http for a host ` +
-				`that is not cluster-local. Cleartext is allowed only for ` +
-				`in-cluster Kubernetes service names — a host ending in .svc or ` +
-				`.svc.cluster.local, e.g. http://connect.1password.svc:8080 ` +
+			`contract:connectHost ${url.protocol}//${url.host} is cleartext ` +
+				`http for a host that is not cluster-local. Cleartext is allowed ` +
+				`only for in-cluster Kubernetes service names — a host ending in ` +
+				`.svc or .svc.cluster.local, e.g. http://connect.1password.svc:8080 ` +
 				`(seven ADR 002); every other host must be https, because this ` +
 				`channel carries the Connect bearer token and every contract ` +
 				`secret.`,
+		);
+	}
+	// Connect authenticates with the bearer token; URL credentials are never
+	// used, and a `user:secret@` spelling would leak through error output.
+	if (url.username !== "" || url.password !== "") {
+		throw new Error(
+			`contract:connectHost ${url.protocol}//${url.host} contains URL ` +
+				"user info (user[:password]@host); 1Password Connect authenticates " +
+				"with the connect token, not URL credentials. Remove them.",
 		);
 	}
 	return withScheme;

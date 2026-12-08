@@ -229,7 +229,11 @@ today: `new k8s.Provider("k8s-platform", { kubeconfig, enablePatchForce })`.
   D11). The decision is made once, in `getContractChannel`, on the *parsed*
   URL hostname — never on a raw-string suffix, which
   `http://a.svc@evil.com` (userinfo trick) or `http://x.svc.evil.com` would
-  defeat.
+  defeat — and a non-empty label must precede the suffix (`.svc` parses,
+  but is not a service name). URL user info is refused outright: the
+  connect token is the credential, and a `user:secret@` spelling would
+  otherwise leak through error output; host errors echo `protocol//host`
+  only, never the configured value.
 - No credential material is written anywhere by this module — it is
   read-only against Connect.
 - Error messages include vault/item/field *names*, never values. On the `op`

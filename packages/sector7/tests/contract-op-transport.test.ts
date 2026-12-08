@@ -376,6 +376,11 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 			"http://a.svc@evil.com",
 		],
 		["a trailing dot (a different DNS name)", "http://connect.svc."],
+		[
+			"an empty label before the suffix (parses, resolves never)",
+			"http://.svc",
+		],
+		["an empty middle label", "http://x..svc"],
 	])(
 		"refuses cleartext http for a Connect host that is not cluster-local: %s",
 		(_name, host) => {
@@ -439,15 +444,45 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 		});
 	});
 
-	it("refuses a Connect host that is not a valid URL, before the first fetch", () => {
+	it("refuses a Connect host that is not a valid URL, before the first fetch, without echoing it", () => {
 		pulumi.runtime.setAllConfig({
 			"contract:vault": VAULT_ID,
 			"contract:connectHost": "https://not a url",
 			"contract:connectToken": "t",
 		});
-		expect(() => getContractChannel()).toThrow(
-			/contract:connectHost "https:\/\/not a url" is not a valid URL/,
-		);
+		let message = "";
+		try {
+			getContractChannel();
+		} catch (e) {
+			message = (e as Error).message;
+		}
+		expect(message).toMatch(/contract:connectHost is not a valid URL/);
+		expect(message).not.toContain("not a url");
+	});
+
+	// A `user:secret@` spelling in the host is never a way to authenticate
+	// (the connect token is), and must not leak through the error either.
+	it.each([
+		["on an https host", "https://user:secret@c.example"],
+		[
+			"on a cluster-local cleartext host the rule would otherwise accept",
+			"http://user:secret@connect.1password.svc:8080",
+		],
+	])("refuses URL user info in a Connect host: %s", (_name, host) => {
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": host,
+			"contract:connectToken": "t",
+		});
+		let message = "";
+		try {
+			getContractChannel();
+		} catch (e) {
+			message = (e as Error).message;
+		}
+		expect(message).toMatch(/contains URL user info/);
+		expect(message).not.toContain("secret");
+		expect(message).not.toContain("user:");
 	});
 
 	it("refuses a vault that op would parse as a flag", () => {
