@@ -29,7 +29,7 @@
       jackpkgs.projectRoot = ./.;
       jackpkgs.nodejs = {
         enable = true;
-        pnpmDepsHash = "sha256-6DzCfmJPU9qcdDXO7SS3thKZ1+V0Fm3aATFE6W1Ohus=";
+        pnpmDepsHash = "sha256-RgLahpiZzm6b5zoTIwRE/zXu+41QWcKjtzqqpw+AGzQ=";
         projectRoot = ./.;
       };
       jackpkgs.checks.typescript.tsc.enable = true;
@@ -113,7 +113,7 @@
           # this tree is 83 MB / 6518 files (client-go + the Pulumi SDK), which
           # would roughly triple the repo. A stale hash reds this repo's CI,
           # never a consumer's.
-          vendorHash = "sha256-VRSMLEQA9Yc+hP1mBY2YsUrg2Ihnx8deVAF3fyzqPc8=";
+          vendorHash = "sha256-GG8/jyWDI3lHb9cjQwp/HABt+xNrjwcl5Y6m8oXKgf8=";
           subPackages = ["cmd/pulumi-resource-sector7"];
           meta.mainProgram = "pulumi-resource-sector7";
           # provider/version/version.go defaults Version to "dev" precisely so
@@ -222,6 +222,121 @@
             touch $out
           '';
 
+        # `nix run .#refresh-fod-hashes` recomputes every fixed-output hash this
+        # repo carries (the entries of .renovate/nix-hashes: pnpmDepsHash and the
+        # provider's vendorHash) after a dependency bump, and rewrites it in
+        # place. Interface, mechanism and failure modes: the header of the
+        # script; usage: docs/renovate/workflows.md. nix itself is the caller's:
+        # the script builds flake outputs, so it takes the nix it was started by.
+        # writeShellApplication runs shellcheck over the script at build time.
+        packages.refresh-fod-hashes = pkgs.writeShellApplication {
+          name = "refresh-fod-hashes";
+          runtimeInputs = [pkgs.coreutils pkgs.gawk pkgs.gnugrep pkgs.gnused];
+          text = builtins.readFile ./scripts/refresh-fod-hashes/refresh-fod-hashes.sh;
+        };
+
+        # Parse/rewrite logic of the refresher against a stub nix: a stale hash
+        # is rewritten, a current one is a byte-identical no-op, any failure
+        # that is not a mismatch on the placeholder is loud and restores files.
+        checks.refresh-fod-hashes =
+          pkgs.runCommand "refresh-fod-hashes" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.diffutils pkgs.gawk pkgs.gnugrep pkgs.gnused];
+            REFRESH_DIR = "${./scripts/refresh-fod-hashes}";
+          } ''
+            set -euo pipefail
+            bash -n "$REFRESH_DIR/refresh-fod-hashes.sh"
+            bash -n "$REFRESH_DIR/test.sh"
+            bash "$REFRESH_DIR/test.sh"
+            touch $out
+          '';
+
+        # The attic client with a bounded NAR channel (upstream zhaofengli/attic#362,
+        # open; same problem as #233). Stock attic hands every NAR from the Nix
+        # serializer to the upload through an unbounded channel, so RSS grows with
+        # the size of the path being pushed (a 10 GiB seed reached a runner pod's
+        # memory.max: room-of-requirement/seven#378). nix-setup and
+        # push-attic-cache build this and fall back to nixpkgs' attic-client if
+        # that fails. Drop the patch when #362 or #373 is in nixpkgs' attic.
+        packages.attic-client = pkgs.attic-client.overrideAttrs (old: {
+          patches = (old.patches or []) ++ [./patches/attic-bounded-nar-channel.patch];
+        });
+
+        # attic client resolution (patched build) and watch-store memory cap + restart
+        # (room-of-requirement/seven#378).
+        checks.gha-attic-watch-store =
+          pkgs.runCommand "gha-attic-watch-store" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git];
+            ATTIC_ACTIONS_ROOT = "${./.github/actions}";
+          } ''
+            set -euo pipefail
+            setup="$ATTIC_ACTIONS_ROOT/nix-setup"
+            bash -n "$setup/start-attic-watch-store.sh"
+            bash -n "$setup/supervise-attic-watch-store.sh"
+            bash -n "$setup/resolve-attic-client.sh"
+            bash -n "$ATTIC_ACTIONS_ROOT/push-attic-cache/main.sh"
+            bash "$setup/test-supervise-attic-watch-store.sh"
+            bash "$setup/test-resolve-attic-client.sh"
+            touch $out
+          '';
+
+        # The build matrix stays within GitHub's limit, and a run that left
+        # targets out cannot pass the gate.
+        checks.gha-nix-matrix =
+          pkgs.runCommand "gha-nix-matrix" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.jq];
+            MATRIX_ACTION = "${./.github/actions/compute-flake-build-matrix}";
+            BUILD_ACTION = "${./.github/actions/nix-build-attr-v2}";
+          } ''
+            set -euo pipefail
+            bash -n "$MATRIX_ACTION/split-matrix.sh"
+            bash -n "$MATRIX_ACTION/gate-verdict.sh"
+            bash -n "$MATRIX_ACTION/batch-matrix.sh"
+            bash -n "$MATRIX_ACTION/warm-gate.sh"
+            bash -n "$MATRIX_ACTION/post-status.sh"
+            bash -n "$MATRIX_ACTION/affected-filter.sh"
+            bash -n "$MATRIX_ACTION/base-outs.sh"
+            bash -n "$BUILD_ACTION/build-attrs.sh"
+            bash "$MATRIX_ACTION/test-split-matrix.sh"
+            bash "$MATRIX_ACTION/test-batch-matrix.sh"
+            bash "$MATRIX_ACTION/test-warm-gate.sh"
+            bash "$MATRIX_ACTION/test-affected-filter.sh"
+            bash "$MATRIX_ACTION/test-runner-hint.sh"
+            bash "$MATRIX_ACTION/test-mark-build-first.sh"
+            bash "$MATRIX_ACTION/test-pipeline.sh"
+            bash -n "$MATRIX_ACTION/listed-images.sh"
+            bash "$MATRIX_ACTION/test-listed-images.sh"
+            bash "$BUILD_ACTION/test-build-attrs.sh"
+            touch $out
+          '';
+
+        # Not named `*-image`: detect would take a check of that name for an image to push.
+        # push-nix-image: a content-tagged image already in the registry is neither
+        # built nor pushed, the default keeps the caller's tags only, and the
+        # registry password never reaches a command line.
+        checks.gha-push-nix-image-action =
+          pkgs.runCommand "gha-push-nix-image-action" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.findutils pkgs.gnugrep];
+            PUSH_ACTION = "${./.github/actions/push-nix-image}";
+          } ''
+            set -euo pipefail
+            bash -n "$PUSH_ACTION/main.sh"
+            bash "$PUSH_ACTION/test-main.sh"
+            touch $out
+          '';
+
+        # The `stacks` allow-list scopes the Pulumi matrix, and a filter that
+        # names a missing stack or leaves no stack at all is refused.
+        checks.gha-detect-pulumi-stacks =
+          pkgs.runCommand "gha-detect-pulumi-stacks" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.jq];
+            DETECT_ACTION = "${./.github/actions/detect-pulumi-stacks}";
+          } ''
+            set -euo pipefail
+            bash -n "$DETECT_ACTION/main.sh"
+            bash "$DETECT_ACTION/test-detect-pulumi-stacks.sh"
+            touch $out
+          '';
+
         # preview_only default-true: both pulumi up steps must keep the
         # !inputs.preview_only guard, and concurrency must not key off
         # github.event_name == workflow_call (never true in a called workflow).
@@ -235,6 +350,54 @@
             set -euo pipefail
             bash -n "$TEST_SCRIPT"
             bash "$TEST_SCRIPT"
+            touch $out
+          '';
+
+        # drift_mode: an unreadable change count is never clean, live refreshes
+        # except for opted-out projects, and a just-deployed stack is not failed.
+        checks.gha-pulumi-drift =
+          pkgs.runCommand "gha-pulumi-drift" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gawk pkgs.gnugrep pkgs.gnused pkgs.jq];
+            PULUMI_WORKFLOW = "${./.github/workflows/pulumi.yml}";
+            PULUMI_ACTIONS_ROOT = "${./.github/actions}";
+            TEST_SCRIPT = ./.github/workflows/test-pulumi-drift.sh;
+          } ''
+            set -euo pipefail
+            bash -n "$TEST_SCRIPT"
+            bash "$TEST_SCRIPT"
+            touch $out
+          '';
+
+        # Drift issues (open/update/close per stack) against an in-memory GitHub fake.
+        checks.gha-pulumi-drift-issues =
+          pkgs.runCommand "gha-pulumi-drift-issues" {
+            nativeBuildInputs = [pkgs.nodejs];
+            SRC = ./.github/actions/pulumi-drift-issues;
+          } ''
+            set -euo pipefail
+            node --test "$SRC/drift.test.js"
+            touch $out
+          '';
+
+        # ADR placeholder stubs must stay mdformat-clean, and a failing
+        # post-generate-command must not commit. Local git remotes only.
+        checks.gha-create-adr-placeholder =
+          pkgs.runCommand "gha-create-adr-placeholder" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.diffutils
+              pkgs.gawk
+              pkgs.git
+              pkgs.gnugrep
+              (pkgs.python3.withPackages (ps: [ps.pyyaml]))
+            ];
+            ADR_PLACEHOLDER_ROOT = "${./.github/actions/create-adr-placeholder}";
+          } ''
+            set -euo pipefail
+            bash -n "$ADR_PLACEHOLDER_ROOT/script.sh"
+            bash -n "$ADR_PLACEHOLDER_ROOT/test.sh"
+            bash "$ADR_PLACEHOLDER_ROOT/test.sh"
             touch $out
           '';
 

@@ -234,6 +234,52 @@ func (o Object) Update(ctx context.Context, req infer.UpdateRequest[ObjectArgs, 
 	return out, nil
 }
 
+// Read reconciles state with the bucket, so `pulumi refresh` (and
+// `up --refresh`) sees an object that has gone missing and the next update
+// re-uploads it. Without it the engine echoes state back and a resource whose
+// object was deleted out-of-band reports healthy forever.
+//
+// A 404 returns an empty ID, which tells the engine the resource no longer
+// exists. Any other non-2xx or transport error is returned as an error: a
+// refresh that cannot tell must not silently drop or keep the resource. A
+// differing remote ETag is written into state so Diff — which compares the
+// local file MD5 with the stored ETag — then plans an update.
+func (o Object) Read(ctx context.Context, req infer.ReadRequest[ObjectArgs, ObjectState]) (infer.ReadResponse[ObjectArgs, ObjectState], error) {
+	a := req.State.ObjectArgs
+	out := infer.ReadResponse[ObjectArgs, ObjectState]{ID: req.ID, Inputs: req.Inputs, State: req.State}
+	objURL := o.objectURL(a)
+	headers, err := signedHeaders("HEAD", objURL,
+		SigV4Credentials{AccessKeyID: a.AccessKeyID, SecretAccessKey: a.SecretAccessKey},
+		nil, "", time.Now())
+	if err != nil {
+		return out, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, "HEAD", objURL, nil)
+	if err != nil {
+		return out, err
+	}
+	for k, v := range headers {
+		httpReq.Header.Set(k, v)
+	}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Minute}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return out, fmt.Errorf("sector7: R2 HEAD %s/%s: %w", a.BucketName, a.Key, err)
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return infer.ReadResponse[ObjectArgs, ObjectState]{}, nil
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		if etag := strings.Trim(resp.Header.Get("ETag"), `"`); etag != "" {
+			out.State.ETag = etag
+		}
+		return out, nil
+	}
+	return out, fmt.Errorf("sector7: R2 HEAD %s/%s failed: %d", a.BucketName, a.Key, resp.StatusCode)
+}
+
 func (o Object) Delete(ctx context.Context, req infer.DeleteRequest[ObjectState]) (infer.DeleteResponse, error) {
 	a := req.State.ObjectArgs
 	objURL := o.objectURL(a)

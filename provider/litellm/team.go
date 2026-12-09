@@ -1,8 +1,11 @@
 package litellm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 
 	p "github.com/pulumi/pulumi-go-provider"
 	"github.com/pulumi/pulumi-go-provider/infer"
@@ -134,6 +137,10 @@ func (TeamRecord) Diff(_ context.Context, req infer.DiffRequest[TeamArgs, TeamSt
 	}, nil
 }
 
+// buildTeamBody is the /team/new body. Do NOT post it to /team/update: its
+// "metadata" is the caller's map alone, and LiteLLM's /team/update replaces
+// metadata wholesale. Every update goes through updateTeam, which swaps in the
+// merged map.
 func buildTeamBody(a TeamArgs, teamIDOverride string) map[string]any {
 	body := map[string]any{
 		"team_alias": a.TeamAlias,
@@ -158,6 +165,103 @@ func buildTeamBody(a TeamArgs, teamIDOverride string) map[string]any {
 		body["budget_duration"] = a.BudgetDuration
 	}
 	return body
+}
+
+// readTeamMetadata returns the team's current metadata as LiteLLM holds it.
+//
+// Metadata is deliberately map[string]any, not map[string]string: other owners
+// write structured values (metadata.logging is a list of objects) and they must
+// survive a round trip untouched. For the same reason the response is decoded
+// with UseNumber: float64 rounds integers past 2^53, so a foreign
+// {"account_id": 123456789012345678} would be rewritten corrupted.
+//
+// Three answers exist and only two are usable. "metadata": {...} is the map,
+// and "metadata": null is an empty map (LiteLLM serialises a team with no
+// metadata as null). A response with NO metadata key is unknown, not empty,
+// and is an error: nothing in it says whether other owners wrote anything, so
+// treating it as empty is the blind write this function exists to prevent.
+// v1.104's /team/info always emits the key (litellm/models/team.py:71 declares
+// `metadata: dict | None = None`, and team_endpoints.py:4856-5000 returns the
+// model with no exclude_none), so an absent key means a shape this code was
+// not written against. The only location read is inside team_info (or a bare
+// team object): there metadata is never a sibling of team_info, and guessing
+// at other locations would trade a loud refusal for a possible silent wipe.
+//
+// An unreadable team is an error, never an empty map.
+func readTeamMetadata(ctx context.Context, c *httpxClient, teamID string) (map[string]any, error) {
+	var raw json.RawMessage
+	if err := call(ctx, c, "GET", "/team/info?team_id="+url.QueryEscape(teamID), nil, &raw, true); err != nil {
+		return nil, err
+	}
+	var info map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&info); err != nil {
+		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q returned an unparseable body: %w", teamID, err)
+	}
+	// LiteLLM wraps the team as {team_info: {...}}; tolerate a bare team object
+	// (recognised by its team_id) as other versions return.
+	obj := info
+	if inner, ok := info["team_info"].(map[string]any); ok {
+		obj = inner
+	} else if _, ok := info["team_id"]; !ok {
+		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q returned no team object", teamID)
+	}
+	m, present := obj["metadata"]
+	if !present {
+		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q has no metadata key, so its current metadata is unknown (not empty)", teamID)
+	}
+	switch m := m.(type) {
+	case nil:
+		return map[string]any{}, nil
+	case map[string]any:
+		return m, nil
+	default:
+		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q returned non-object metadata (%T)", teamID, m)
+	}
+}
+
+// mergeTeamMetadata computes what /team/update must be sent so that Pulumi
+// changes only the keys it owns.
+//
+// Ownership is the set of keys Pulumi has ever written to this team: those in
+// previouslyOwned (the last-applied inputs) and those in desired. Owned keys
+// are first dropped from current, then desired is laid over, so an owned key
+// removed from the inputs is deleted while a key Pulumi never set (such as
+// "logging") passes through untouched. current is not mutated.
+func mergeTeamMetadata(current map[string]any, previouslyOwned, desired map[string]string) map[string]any {
+	merged := make(map[string]any, len(current)+len(desired))
+	for k, v := range current {
+		merged[k] = v
+	}
+	for k := range previouslyOwned {
+		delete(merged, k)
+	}
+	for k, v := range desired {
+		merged[k] = v
+	}
+	return merged
+}
+
+// updateTeam is the single chokepoint for POST /team/update.
+//
+// LiteLLM replaces metadata wholesale on that endpoint, so sending Pulumi's map
+// directly erases metadata written by other owners (garden's per-team
+// metadata.logging callback routing, jmmaloney4/sector7#487). Routing every
+// update, adoption included, through here means no caller can forget the
+// read-merge: body's "metadata" is always overwritten with the merge, and if
+// the team cannot be read the update is refused rather than sent blind.
+//
+// The read and write are two calls, so a writer landing in between can still be
+// lost. The window is one round trip; closing it needs a server-side merge that
+// LiteLLM does not offer.
+func updateTeam(ctx context.Context, c *httpxClient, teamID string, body map[string]any, previouslyOwned, desired map[string]string) error {
+	current, err := readTeamMetadata(ctx, c, teamID)
+	if err != nil {
+		return fmt.Errorf("sector7: refusing to update team %q without its current metadata (a blind write would erase keys other owners set): %w", teamID, err)
+	}
+	body["metadata"] = mergeTeamMetadata(current, previouslyOwned, desired)
+	return call(ctx, c, "POST", "/team/update", body, nil, true)
 }
 
 // findTeamID looks for an existing team to adopt, matched by explicit team_id
@@ -202,8 +306,10 @@ func (r TeamRecord) Create(ctx context.Context, req infer.CreateRequest[TeamArgs
 
 	teamID := existing
 	if existing != "" {
-		// Adopt and reconcile in one step.
-		if err := call(ctx, c, "POST", "/team/update", buildTeamBody(req.Inputs, existing), nil, true); err != nil {
+		// Adopt and reconcile in one step. An adopted team may already carry
+		// metadata from other owners, so this merges like any other update;
+		// nothing was previously owned by this resource.
+		if err := updateTeam(ctx, c, existing, buildTeamBody(req.Inputs, existing), nil, req.Inputs.Metadata); err != nil {
 			return out, err
 		}
 	} else {
@@ -249,7 +355,7 @@ func (r TeamRecord) Update(ctx context.Context, req infer.UpdateRequest[TeamArgs
 		req.State.BudgetDuration, req.Inputs.BudgetDuration,
 		req.State.Tags, req.Inputs.Tags)
 
-	if err := call(ctx, c, "POST", "/team/update", body, nil, true); err != nil {
+	if err := updateTeam(ctx, c, req.ID, body, req.State.Metadata, req.Inputs.Metadata); err != nil {
 		return out, err
 	}
 	return out, nil
@@ -276,3 +382,8 @@ func (r TeamRecord) Delete(ctx context.Context, req infer.DeleteRequest[TeamStat
 // semantics to a resource that has never had them is a separate,
 // independently-reviewable change. The whole point of this migration is that a
 // bad refresh must not be able to touch live resources.
+//
+// If a Read is ever added it must NOT copy remote metadata into state.Metadata.
+// updateTeam treats state.Metadata as the keys Pulumi owns (the last-applied
+// inputs), so a refresh that imported foreign keys such as "logging" would
+// make the next update delete them.

@@ -1,7 +1,13 @@
 export {
+	type ConnectTransport,
 	type ContractChannel,
+	type ContractTransport,
 	clearContractItemCacheForTesting,
 	getContractChannel,
+	type OpExec,
+	type OpExecResult,
+	type OpTransport,
+	type ResolvedContractChannel,
 	readContract,
 	readContractField,
 	readContractItem,
@@ -17,5 +23,6 @@ export {
 	getConfigStack,
 	getK8sProvider,
 	getPlatformKubeconfig,
+	PLATFORM_CLUSTER_IDENTIFIER,
 	type PlatformStackOpts,
 } from "./resolver.ts";

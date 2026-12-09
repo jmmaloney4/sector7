@@ -41,7 +41,9 @@ as namespaces (`access`, `d1`, `iam`, `monitor`, `nixImage`, `nixOutput`,
 | `@jmmaloney4/sector7/litellm`       | `LiteLLMProxy`, `LiteLLMTeam`, `LiteLLMApiKey`, `generateLiteLLMConfig`               | LiteLLM proxy deployment + team/virtual-key admin, dynamic (ADR-026; [details](#litellm)) |
 | `@jmmaloney4/sector7/onepassword`   | `OnePasswordItem`                                                                     | Write/update a 1Password item via Connect, dynamic (ADR-031; [details](#onepassword))     |
 | `@jmmaloney4/sector7/attic`         | `AtticCache`, `AtticToken`                                                            | Attic Nix binary cache + access-token admin, dynamic (ADR-032; [details](#attic))         |
-| `@jmmaloney4/sector7/gateway`       | `createServiceHttpRoute`, `createSharedGatewayReferenceGrant`, `createTailnetIngress` | Gateway API HTTPRoute / ReferenceGrant / Tailnet Ingress helpers (ADR-040/075)            |
+| `@jmmaloney4/sector7/gateway`       | `createServiceHttpRoute`, `createSharedGatewayReferenceGrant`, `createTailnetIngress` | Gateway API HTTPRoute / ReferenceGrant / Tailnet Ingress helpers (garden ADR-040/075)     |
+| `@jmmaloney4/sector7/tenancy`       | `Tenant`, `TenancyRegistry`, `namespacePolicy`, `resourceEnvelope`                    | Multi-tenant namespaces, quotas, and network policy helpers                               |
+| `@jmmaloney4/sector7/deploy-lib`    | `readContract`, `getK8sProvider`, `getConfigStack`, `getPlatformKubeconfig`           | Contract-channel reads and platform stack resolution (ADR-035; garden ADR-173)            |
 | `@jmmaloney4/sector7/pulumi-config` | `requireMixedConfig`                                                                  | Typed loader for mixed plain + secret Pulumi config                                       |
 | `@jmmaloney4/sector7/scripts`       | `getScriptPath`                                                                       | Resolve the path to a script bundled with the package                                     |
 
@@ -236,6 +238,15 @@ const item = new OnePasswordItem("hermes-key", {
 
 export const itemPath = item.itemPath; // vaults/<vault>/items/<uuid>
 ```
+
+Delete (a destroy, or a create-before-delete replace) does not trust a stale kubeconfig in state. Credentials are resolved in this order, highest first:
+
+1. Provider config: `pulumi config set --secret sector7:kubeconfig …` (and optionally `sector7:connectToken`).
+2. `SECTOR7_KUBECONFIG`: raw kubeconfig YAML in the process environment (kubeconfig only).
+3. The delete call's `OldInputs`: the kubeconfig and token checkpointed by the last successful create or update.
+4. State, when nothing above is set.
+
+Identity fields (vault, title, uuid, namespace and so on) always come from state. Create and Update still use the current resource inputs. To destroy or replace an Item whose state still points at a retired API endpoint, set the provider config or export `SECTOR7_KUBECONFIG` for that run, then run `pulumi destroy` or `pulumi up` as usual.
 
 ### Attic
 

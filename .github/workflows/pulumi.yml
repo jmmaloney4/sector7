@@ -3,9 +3,9 @@ on:
   workflow_call:
     inputs:
       runs-on:
-        description: 'Runner label for all jobs'
+        description: 'Runner label(s) for all jobs (string label or JSON array of labels; self-hosted must include light or heavy)'
         required: false
-        default: 'self-hosted'
+        default: '["self-hosted","heavy"]'
         type: string
       repository:
         description: 'Repository to checkout and build (owner/repo)'
@@ -39,6 +39,12 @@ on:
         description: 'Comma-separated list of Pulumi projects (paths) to ignore'
         required: false
         type: string
+      stacks:
+        description: >-
+          Comma-separated stack names this run covers (e.g. `prod`); empty means every stack. A name that matches no stack fails the run. Use it to scope a scheduled `live` drift run to the stacks that deploy from the ref it previews.
+        required: false
+        type: string
+        default: ''
       nodejs_package_manager:
         description: 'Node.js package manager: "pnpm", "npm", or "none"'
         required: true
@@ -63,6 +69,23 @@ on:
         required: false
         default: ''
         type: string
+      drift_mode:
+        description: >-
+          Fail a stack's job when it is out of sync. `off` (the default) never fails on changes. `code` fails when the preview shows changes, meaning the code differs from Pulumi state. `live` also refreshes from the real infrastructure inside the preview (writes no state), so changes made outside Pulumi count too. A preview whose changes cannot be counted fails as `unknown`. A stack deployed by this run is not checked.
+        required: false
+        default: 'off'
+        type: string
+      drift_no_refresh_projects:
+        description: 'Comma-separated Pulumi project paths that `live` previews without refreshing (they get the `code` check)'
+        required: false
+        default: ''
+        type: string
+      drift_issues:
+        description: >-
+          File drift as GitHub issues (needs drift_mode code or live, and `issues: write` granted by the caller). One issue per drifted (project, stack), labelled `pulumi-drift`; updated while drift persists (a comment only when a mode's status changes) and closed when every mode that reported a problem is clean again. Only default-branch runs count. Results carry the workflow commit SHA; an older run that finishes after a newer one cannot close or overwrite the issue (see drift.js).
+        required: false
+        default: false
+        type: boolean
       preview_only:
         description: >-
           When true (the default), run previews and upload artifacts on every caller event but never `pulumi up`. Consumers must pass preview_only: false to enable stage/prod deploys.
@@ -85,11 +108,33 @@ jobs:
     env:
       PULUMI_BACKEND_URL: ${{ inputs.pulumi_backend_url }}
     steps:
+      # Refuse the one invalid input combination before any stack runs, so it
+      # fails once here instead of at the last step of every stack.
+      - name: validate drift inputs
+        if: ${{ inputs.drift_issues && inputs.drift_mode != 'code' && inputs.drift_mode != 'live' }}
+        env:
+          DRIFT_MODE: ${{ inputs.drift_mode }}
+        run: |
+          echo "::error title=drift_issues needs drift_mode::drift_issues: true needs drift_mode code or live, got '$DRIFT_MODE'"
+          exit 1
+        shell: bash
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
-      - uses: jmmaloney4/sector7/.github/actions/nix-setup@main
+      # sector7's own actions run from this workflow's commit, so a caller's
+      # pin on the workflow pins every action it runs (zeus#5442). Keep this
+      # after any default-path checkout: that one cleans the workspace.
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.sector7/.github/actions/nix-setup
         with:
           runs-on: ${{ inputs.runs-on }}
           # Keep the FlakeHub fallback enabled unless a fully-configured custom
@@ -104,9 +149,10 @@ jobs:
           attic-token: ${{ inputs.is_fork && '' || secrets.BINARY_CACHE_TOKEN }}
       - name: Detect all (project, stack) pairs
         id: set-matrix
-        uses: jmmaloney4/sector7/.github/actions/detect-pulumi-stacks@main
+        uses: ./.sector7/.github/actions/detect-pulumi-stacks
         with:
           ignore_projects: ${{ inputs.ignore_projects }}
+          stacks: ${{ inputs.stacks }}
   pulumi-preview-and-deploy:
     name: "🔍☁️ pulumi preview + deploy"
     needs: detect-pulumi-stacks
@@ -127,10 +173,6 @@ jobs:
       id-token: write
       contents: read
       actions: write
-      # GHA cannot condition permissions on inputs, so this stays even when
-      # preview_only is true. This workflow does not call the Deployments API;
-      # the grant is unused for preview-only runs.
-      deployments: write
     env:
       GOOGLE_WORKLOAD_IDENTITY_PROVIDER: ${{ inputs.google_workload_identity_provider }}
       GOOGLE_SERVICE_ACCOUNT_EMAIL: ${{ inputs.google_service_account_email }}
@@ -142,7 +184,19 @@ jobs:
         with:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
-      - uses: jmmaloney4/sector7/.github/actions/pulumi-setup@main
+      # sector7's own actions run from this workflow's commit, so a caller's
+      # pin on the workflow pins every action it runs (zeus#5442). Keep this
+      # after any default-path checkout: that one cleans the workspace.
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.sector7/.github/actions/pulumi-setup-v2
         with:
           google_workload_identity_provider: ${{ inputs.google_workload_identity_provider }}
           google_service_account_email: ${{ inputs.google_service_account_email }}
@@ -234,11 +288,13 @@ jobs:
       - name: pulumi preview
         id: preview
         continue-on-error: true
-        uses: jmmaloney4/sector7/.github/actions/pulumi-preview@main
+        uses: ./.sector7/.github/actions/pulumi-preview
         with:
           project: ${{ matrix.project }}
           stack: ${{ matrix.stack }}
           safe-name: ${{ steps.names.outputs.safe_name }}
+          drift-mode: ${{ inputs.drift_mode }}
+          no-refresh-projects: ${{ inputs.drift_no_refresh_projects }}
       - name: upload stage preview artifacts
         if: ${{ always() && matrix.stack == 'stage' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -255,15 +311,111 @@ jobs:
           if-no-files-found: ignore
       - name: pulumi up (stage)
         if: ${{ steps.preview.outcome == 'success' && !inputs.preview_only && github.ref == 'refs/heads/main' && matrix.stack == 'stage' }}
+        id: up_stage
         run: nix develop .#ci-pulumi --command pulumi up -C ${{ matrix.project }} --stack ${{ matrix.stack }} --yes --non-interactive
         shell: bash
       - name: pulumi up (prod)
         if: ${{ steps.preview.outcome == 'success' && !inputs.preview_only && startsWith(github.ref, 'refs/tags/v') && matrix.stack == 'prod' }}
+        id: up_prod
         run: nix develop .#ci-pulumi --command pulumi up -C ${{ matrix.project }} --stack ${{ matrix.stack }} --yes --non-interactive
         shell: bash
+      # !cancelled(), not always(): a cancelled run (superseded or stopped by
+      # hand) has no result to report, and must not file "preview failed".
+      - name: record drift result
+        if: ${{ !cancelled() && inputs.drift_issues }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DRIFT_MODE: ${{ inputs.drift_mode }}
+          PREVIEW_OUTCOME: ${{ steps.preview.outcome }}
+          DRIFT_STATUS: ${{ steps.preview.outputs.drift_status }}
+          CHANGE_COUNT: ${{ steps.preview.outputs.change_count }}
+          UP_STAGE: ${{ steps.up_stage.outcome }}
+          UP_PROD: ${{ steps.up_prod.outcome }}
+          PREVIEW_JSON: previews/${{ steps.names.outputs.safe_name }}.json
+          PROJECT: ${{ matrix.project }}
+          STACK: ${{ matrix.stack }}
+          SAFE_NAME: ${{ steps.names.outputs.safe_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUT_DIR: drift-results
+        with:
+          script: require('./.sector7/.github/actions/pulumi-drift-issues/drift.js').record(process.env)
+      - name: upload drift result
+        if: ${{ !cancelled() && inputs.drift_issues }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drift-result-${{ steps.names.outputs.safe_name }}-${{ matrix.stack }}
+          path: drift-results/*
+          if-no-files-found: error
       - name: fail job if preview failed
         if: ${{ steps.preview.outcome != 'success' }}
         run: |
           echo "Preview failed; skipping deploy and failing job."
           exit 1
         shell: bash
+      - name: fail job on drift
+        if: ${{ inputs.drift_mode != 'off' && steps.preview.outcome == 'success' && steps.preview.outputs.drift_status != 'clean' && steps.up_stage.outcome != 'success' && steps.up_prod.outcome != 'success' }}
+        env:
+          DRIFT_MODE: ${{ inputs.drift_mode }}
+          DRIFT_STATUS: ${{ steps.preview.outputs.drift_status }}
+          CHANGE_COUNT: ${{ steps.preview.outputs.change_count }}
+          PROJECT: ${{ matrix.project }}
+          STACK: ${{ matrix.stack }}
+        run: |
+          if [[ $DRIFT_STATUS == drift ]]; then
+            message="$CHANGE_COUNT resource change(s) pending (drift_mode: $DRIFT_MODE). See the pulumi preview step."
+          else
+            message="could not read the preview's change count (drift_mode: $DRIFT_MODE), so the stack is not known to be in sync."
+          fi
+          echo "::error title=Pulumi drift in $PROJECT ($STACK)::$message"
+          echo "### Pulumi drift: \`$PROJECT\` (\`$STACK\`): $message" >>"$GITHUB_STEP_SUMMARY"
+          exit 1
+        shell: bash
+  drift-issues:
+    name: "📋 drift issues"
+    needs: [detect-pulumi-stacks, pulumi-preview-and-deploy]
+    # Runs whether stacks passed or failed (a failed job is exactly what it
+    # reports), but not when the run was cancelled.
+    if: ${{ !cancelled() && inputs.drift_issues && needs.detect-pulumi-stacks.result == 'success' }}
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    # Two runs (a push and a schedule) must not edit the same issues at once.
+    concurrency:
+      group: pulumi-drift-issues-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: download drift results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: drift-result-*
+          path: drift-results
+          merge-multiple: true
+      - name: reconcile drift issues
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const s = await require('./.sector7/.github/actions/pulumi-drift-issues/drift.js')
+              .reconcile({ github, context, core, dir: 'drift-results' });
+            await core.summary
+              .addHeading('Pulumi drift issues', 3)
+              .addList([
+                `opened: ${s.opened.join(', ') || 'none'}`,
+                `updated: ${s.updated.join(', ') || 'none'}`,
+                `closed: ${s.closed.join(', ') || 'none'}`,
+                `unchanged: ${s.unchanged.length}`,
+                `skipped (stale run): ${s.skipped.join(', ') || 'none'}`,
+              ])
+              .write();
