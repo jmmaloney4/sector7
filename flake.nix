@@ -379,25 +379,25 @@
             touch $out
           '';
 
-        # ADR placeholder stubs must stay mdformat-clean, and a failing
-        # post-generate-command must not commit. Local git remotes only.
-        checks.gha-create-adr-placeholder =
-          pkgs.runCommand "gha-create-adr-placeholder" {
+        # ADR numbers are reserved on refs/adr-reservations/<NNN>, never on the
+        # base branch (sector7#508). Local bare repos and a stub gh only.
+        checks.gha-check-adr-conflicts =
+          pkgs.runCommand "gha-check-adr-conflicts" {
             nativeBuildInputs = [
               pkgs.bash
               pkgs.coreutils
-              pkgs.diffutils
+              pkgs.findutils
               pkgs.gawk
               pkgs.git
               pkgs.gnugrep
-              (pkgs.python3.withPackages (ps: [ps.pyyaml]))
+              pkgs.gnused
             ];
-            ADR_PLACEHOLDER_ROOT = "${./.github/actions/create-adr-placeholder}";
+            CHECK_ADR_CONFLICTS_ROOT = "${./.github/actions/check-adr-conflicts}";
           } ''
             set -euo pipefail
-            bash -n "$ADR_PLACEHOLDER_ROOT/script.sh"
-            bash -n "$ADR_PLACEHOLDER_ROOT/test.sh"
-            bash "$ADR_PLACEHOLDER_ROOT/test.sh"
+            bash -n "$CHECK_ADR_CONFLICTS_ROOT/main.sh"
+            bash -n "$CHECK_ADR_CONFLICTS_ROOT/test.sh"
+            bash "$CHECK_ADR_CONFLICTS_ROOT/test.sh"
             touch $out
           '';
 

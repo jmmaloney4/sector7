@@ -1,10 +1,14 @@
 name: Check ADR Conflicts
 description: >
-  Full-tree ADR uniqueness audit: scans all files matching adr_glob in the working tree for duplicate 3-digit number prefixes and comments on the PR if any conflicts are found.
+  ADR number audit and reservation. Fails, and comments on the PR with the next free
+  numbers, when two files in the PR's tree share a number, when the PR adds a number the
+  base branch already uses, or when refs/adr-reservations/<NNN> holds the number for
+  another PR. With reserve: 'true' it then claims each number the PR adds by a
+  create-only push of refs/adr-reservations/<NNN>; it never commits to the base branch.
 
 inputs:
   base_ref:
-    description: Base branch name to compare against (e.g. main)
+    description: Base branch name to compare against (e.g. main); origin/<base_ref> must be fetched
     required: true
   head_ref:
     description: PR head branch name (e.g. my-feature-branch)
@@ -13,12 +17,23 @@ inputs:
     description: ADR file glob to scan (relative to repo root, e.g. docs/internal/designs/*.md)
     required: true
   pr_number:
-    description: Pull request number used for posting conflict comments
+    description: Pull request number; names the reservation holder and receives conflict comments
     required: true
+  pr_url:
+    description: Pull request URL, recorded in the reservation commit message (optional)
+    required: false
+    default: ''
+  reserve:
+    description: "'true' to claim refs/adr-reservations/<NNN> for each ADR number the PR adds (needs contents: write and a checkout with push credentials); 'false' audits only"
+    required: false
+    default: 'false'
 outputs:
   has_conflict:
-    description: Whether ADR number conflicts were found
+    description: "'true' (conflict), 'false' (none), or 'error' (the run failed before deciding, e.g. a reservation push failed)"
     value: ${{ steps.check.outputs.has_conflict }}
+  reserved:
+    description: Space-separated ADR numbers reserved for this PR (empty when none)
+    value: ${{ steps.check.outputs.reserved }}
 runs:
   using: composite
   steps:
@@ -29,4 +44,6 @@ runs:
         HEAD_REF: ${{ inputs.head_ref }}
         ADR_GLOB: ${{ inputs.adr_glob }}
         PR_NUMBER: ${{ inputs.pr_number }}
+        PR_URL: ${{ inputs.pr_url }}
+        RESERVE: ${{ inputs.reserve }}
       run: bash "$GITHUB_ACTION_PATH/main.sh"
