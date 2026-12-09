@@ -101,7 +101,7 @@ snapshot_worktree() {
       fi
     else
       printf 'A\n' >>"$kinds"
-      printf '-\n' >>"$modes"
+      printf '%s\n' - >>"$modes"
     fi
   done
   if [[ -s $files ]]; then
