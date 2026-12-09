@@ -397,11 +397,11 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 
 	it.each([
 		["a short-form service name", "http://connect.1password.svc"],
-		["a short-form service name with port", "http://connect.1password.svc:8080"],
 		[
-			"a full cluster domain",
-			"http://connect.1password.svc.cluster.local",
+			"a short-form service name with port",
+			"http://connect.1password.svc:8080",
 		],
+		["a full cluster domain", "http://connect.1password.svc.cluster.local"],
 		[
 			"a full cluster domain with port",
 			"http://connect.1password.svc.cluster.local:8080",
@@ -410,17 +410,20 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 			"mixed case (the URL parser lowercases the hostname)",
 			"http://OP-CONNECT.ONEPASSWORD.SVC.CLUSTER.LOCAL:8080",
 		],
-	])("accepts cleartext http for a cluster-local Connect host: %s", (_name, host) => {
-		pulumi.runtime.setAllConfig({
-			"contract:vault": VAULT_ID,
-			"contract:connectHost": host,
-			"contract:connectToken": "t",
-		});
-		expect(getContractChannel()?.transport).toMatchObject({
-			kind: "connect",
-			host,
-		});
-	});
+	])(
+		"accepts cleartext http for a cluster-local Connect host: %s",
+		(_name, host) => {
+			pulumi.runtime.setAllConfig({
+				"contract:vault": VAULT_ID,
+				"contract:connectHost": host,
+				"contract:connectToken": "t",
+			});
+			expect(getContractChannel()?.transport).toMatchObject({
+				kind: "connect",
+				host,
+			});
+		},
+	);
 
 	it("still forces https onto every host that does not spell one out", () => {
 		pulumi.runtime.setAllConfig({
@@ -498,16 +501,19 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 			"a double-scheme paste (parses as host `wss`, path `//host`)",
 			"https://wss://host",
 		],
-	])("refuses a Connect host that is not a usable base URL: %s", (_name, host) => {
-		pulumi.runtime.setAllConfig({
-			"contract:vault": VAULT_ID,
-			"contract:connectHost": host,
-			"contract:connectToken": "t",
-		});
-		expect(() => getContractChannel()).toThrow(
-			/must be a base URL — scheme, host, optional port/,
-		);
-	});
+	])(
+		"refuses a Connect host that is not a usable base URL: %s",
+		(_name, host) => {
+			pulumi.runtime.setAllConfig({
+				"contract:vault": VAULT_ID,
+				"contract:connectHost": host,
+				"contract:connectToken": "t",
+			});
+			expect(() => getContractChannel()).toThrow(
+				/must be a base URL — scheme, host, optional port/,
+			);
+		},
+	);
 
 	it("keeps accepting a path prefix (a reverse-proxied Connect), verbatim", () => {
 		pulumi.runtime.setAllConfig({
