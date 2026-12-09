@@ -26,6 +26,11 @@
  * A *partial* Connect configuration (host without token, or token without
  * host) is a configuration error and throws; it is never read as "use op".
  *
+ * The Connect host is https everywhere except cluster-local Kubernetes
+ * service names (`.svc` / `.svc.cluster.local`), which in-cluster Connect
+ * serves over plain HTTP (seven ADR 002; garden ADR 196 D11). The host is
+ * parsed once, at the chokepoint, with the real URL parser.
+ *
  * Both transports yield a raw item JSON document that the one shared parser
  * ({@link parseContractItem}) normalizes into a `label -> value` map, so
  * everything above the transport (freshness, caching, field accessors,
@@ -67,10 +72,17 @@ export type OpExec = (
 	opts: { timeoutMs: number },
 ) => Promise<OpExecResult>;
 
-/** Connect transport: REST against a 1Password Connect server over https. */
+/**
+ * Connect transport: REST against a 1Password Connect server over https —
+ * or over cleartext http only when the host is a cluster-local Kubernetes
+ * service name (seven ADR 002).
+ */
 export interface ConnectTransport<Token = pulumi.Input<string>> {
 	kind: "connect";
-	/** 1Password Connect base URL, e.g. `https://op-connect.example.com`. */
+	/**
+	 * 1Password Connect base URL, e.g. `https://op-connect.example.com`, or
+	 * `http://connect.1password.svc:8080` for an in-cluster Connect.
+	 */
 	host: string;
 	/** Connect bearer token. */
 	token: Token;
@@ -210,6 +222,108 @@ export function setOpExecForTesting(exec: OpExec | undefined): void {
 }
 
 /**
+ * Suffixes of cluster-local Kubernetes service DNS names — the only hosts a
+ * cleartext `http://` Connect host may name. In-cluster Connect serves plain
+ * HTTP on :8080 behind no TLS front (seven ADR 002, "in-cluster only"), and
+ * the pod network is the one hop where a cleartext bearer is already the
+ * recorded posture (garden ADR 196 D11). Everywhere else this channel
+ * carries the Connect bearer token and every contract secret, and stays
+ * https.
+ */
+const CLUSTER_LOCAL_SERVICE_SUFFIXES = [".svc", ".svc.cluster.local"] as const;
+
+/**
+ * Whether `hostname` is a cluster-local Kubernetes service name, e.g.
+ * `connect.1password.svc` or `connect.1password.svc.cluster.local`.
+ *
+ * The input is always a *parsed* URL hostname — no scheme, no userinfo, no
+ * port, no case (the URL parser lowercases it) — never the raw configured
+ * string. A raw-string suffix match would be defeated by a userinfo trick
+ * (`http://a.svc@evil.com` parses to host `evil.com`), an embedded port, a
+ * bare label (`svc` — a dot must precede the suffix), a trailing dot
+ * (`x.svc.` is a different name), or mixed case. A non-empty label must
+ * precede the suffix: `.svc` and `x..svc` parse, but are not names anything
+ * will resolve.
+ */
+function isClusterLocalServiceName(hostname: string): boolean {
+	return CLUSTER_LOCAL_SERVICE_SUFFIXES.some(
+		(suffix) =>
+			hostname.length > suffix.length &&
+			hostname.endsWith(suffix) &&
+			hostname[hostname.length - suffix.length - 1] !== ".",
+	);
+}
+
+/**
+ * Normalize the configured Connect host at the single chokepoint every
+ * Connect transport passes through ({@link getContractChannel}): default a
+ * schemeless host to `https://`, validate the result with the real URL
+ * parser, and allow cleartext `http://` only for cluster-local service
+ * names.
+ *
+ * Returns the host exactly as configured apart from the forced scheme (the
+ * reader appends API paths itself), so nothing downstream sees a new shape.
+ */
+function normalizeConnectHost(host: string): string {
+	const withScheme = /^https?:\/\//i.test(host) ? host : `https://${host}`;
+	let url: URL;
+	try {
+		url = new URL(withScheme);
+	} catch {
+		// Refused here, synchronously: the same input would fail the first
+		// fetch's own URL parse inside an Output's apply, where the Pulumi
+		// Node host can end the program as a bare "run bailed" with nothing
+		// printed (garden#3325). The offending value is not echoed: this
+		// module's errors carry names, never values.
+		throw new Error(
+			"contract:connectHost is not a valid URL (after defaulting a " +
+				"schemeless host to https). Set a 1Password Connect base URL, " +
+				"e.g. https://connect.example.com, or " +
+				"http://connect.1password.svc:8080 for an in-cluster Connect.",
+		);
+	}
+	// Errors below echo `protocol//host` (no userinfo, no path) for the same
+	// reason: a `user:secret@` spelling in the configured value must not
+	// reach Pulumi output.
+	if (url.protocol === "http:" && !isClusterLocalServiceName(url.hostname)) {
+		throw new Error(
+			`contract:connectHost ${url.protocol}//${url.host} is cleartext ` +
+				`http for a host that is not cluster-local. Cleartext is allowed ` +
+				`only for in-cluster Kubernetes service names — a host ending in ` +
+				`.svc or .svc.cluster.local, e.g. http://connect.1password.svc:8080 ` +
+				`(seven ADR 002); every other host must be https, because this ` +
+				`channel carries the Connect bearer token and every contract ` +
+				`secret.`,
+		);
+	}
+	// Connect authenticates with the bearer token; URL credentials are never
+	// used, and a `user:secret@` spelling would leak through error output.
+	if (url.username !== "" || url.password !== "") {
+		throw new Error(
+			`contract:connectHost ${url.protocol}//${url.host} contains URL ` +
+				"user info (user[:password]@host); 1Password Connect authenticates " +
+				"with the connect token, not URL credentials. Remove them.",
+		);
+	}
+	// A Connect host is scheme + host + optional port — plus, deliberately, a
+	// path prefix (a reverse-proxied Connect; the reader joins the API paths
+	// onto it). A query or fragment is never usable: the reader appends the
+	// API paths itself, so a `?` swallows them and a `#` truncates the URL,
+	// and both fail at the first fetch. A path starting with `//` is a
+	// double-scheme paste (`https://wss://host` parses to host `wss`, path
+	// `//host`) and fails the same way.
+	if (url.search !== "" || url.hash !== "" || url.pathname.startsWith("//")) {
+		throw new Error(
+			`contract:connectHost ${url.protocol}//${url.host} must be a base ` +
+				`URL — scheme, host, optional port, at most a path prefix. A query ` +
+				`or fragment cannot carry the Connect API paths the reader appends, ` +
+				`and would misroute every request.`,
+		);
+	}
+	return withScheme;
+}
+
+/**
  * Read the contract-channel configuration for the current stack, or
  * `undefined` when the stack is not in contract mode.
  *
@@ -297,19 +411,12 @@ export function getContractChannel(): ContractChannel | undefined {
 				"or remove the token to read the contract through the op CLI.",
 		);
 	}
-	// A bare hostname would surface as a cryptic "Invalid URL" from fetch;
-	// normalize to https. An explicit http:// is refused rather than honored:
-	// this channel carries the Connect bearer token and every contract secret,
-	// and a cleartext hop is not a configuration this module supports.
-	if (/^http:\/\//i.test(connectHost)) {
-		throw new Error(
-			"contract:connectHost must be https; refusing to send the Connect " +
-				"bearer token and contract secrets over cleartext http.",
-		);
-	}
-	if (!/^https:\/\//i.test(connectHost)) {
-		connectHost = `https://${connectHost}`;
-	}
+	// The host is normalized and validated once, here, with the real URL
+	// parser: schemeless hosts default to https, malformed hosts are refused
+	// up front, and cleartext http survives only for cluster-local service
+	// hosts (seven ADR 002) — every decision about the host lives in
+	// normalizeConnectHost, nowhere else.
+	connectHost = normalizeConnectHost(connectHost);
 	if (!connectToken) {
 		throw new Error(
 			"A 1Password Connect host is configured but no Connect token is. " +

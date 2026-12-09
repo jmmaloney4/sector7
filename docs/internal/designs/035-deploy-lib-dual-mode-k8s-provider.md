@@ -220,10 +220,23 @@ today: `new k8s.Provider("k8s-platform", { kubeconfig, enablePatchForce })`.
   it arrives as a Pulumi secret config value or CI-injected env var and is
   never logged. Field values read from the contract are wrapped in
   `pulumi.secret` before leaving the module.
-- The channel is https-only: a protocol-less `connectHost` is normalized to
-  https, and an explicit `http://` host is refused outright rather than
-  honored — a cleartext hop for the bearer token and contract secrets is not
-  a supported configuration.
+- The channel is https everywhere except the pod network: a protocol-less
+  `connectHost` is normalized to https, and an explicit `http://` host is
+  refused unless the host is a cluster-local Kubernetes service name
+  (`.svc` / `.svc.cluster.local`, optional port) — in-cluster Connect serves
+  plain HTTP on :8080 with no TLS front (seven ADR 002, "in-cluster only"),
+  and the pod network is already a cleartext-bearer posture (garden ADR 196
+  D11). The decision is made once, in `getContractChannel`, on the *parsed*
+  URL hostname — never on a raw-string suffix, which
+  `http://a.svc@evil.com` (userinfo trick) or `http://x.svc.evil.com` would
+  defeat — and a non-empty label must precede the suffix (`.svc` parses,
+  but is not a service name). URL user info is refused outright: the
+  connect token is the credential, and a `user:secret@` spelling would
+  otherwise leak through error output; host errors echo `protocol//host`
+  only, never the configured value. A query or fragment (or a `//`-leading
+  path, the double-scheme paste) is refused too — the reader appends the
+  API paths itself — while a path prefix stays honored for a
+  reverse-proxied Connect.
 - No credential material is written anywhere by this module — it is
   read-only against Connect.
 - Error messages include vault/item/field *names*, never values. On the `op`
@@ -254,3 +267,10 @@ today: `new k8s.Provider("k8s-platform", { kubeconfig, enablePatchForce })`.
   `ContractChannel` shape changed: `connectHost`/`connectToken` moved under
   `transport`, and `readContractItemAsync` no longer takes a separate token
   argument (it takes a `ResolvedContractChannel`).
+- 2026-12-07: Amended (still Proposed). A cleartext `http://` connectHost is
+  accepted exactly when the parsed host is a cluster-local Kubernetes
+  service name (`.svc` or `.svc.cluster.local`, optional port); every other
+  host is still forced to https (coordinator decision for garden#3727;
+  seven ADR 002, garden ADR 196 D11). The host is now parsed once, with the
+  real URL parser, at the channel chokepoint; a malformed host is refused
+  there rather than at the first fetch.

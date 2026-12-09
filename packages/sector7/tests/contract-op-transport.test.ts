@@ -360,13 +360,171 @@ describe("transport selection (decided once, in getContractChannel)", () => {
 		},
 	);
 
-	it("keeps refusing a cleartext http Connect host", () => {
+	// garden#3727 (coordinator decision 2026-12-07): in-cluster Connect serves
+	// plain HTTP :8080 (seven ADR 002), so a cleartext host is accepted
+	// exactly when the URL parser says the host is a cluster-local Kubernetes
+	// service name. Every case below names one way to spell "not actually
+	// cluster-local" — including the userinfo trick, which only a real URL
+	// parser (hostname excludes user info) catches; a suffix check on the raw
+	// configured string would wave it through.
+	it.each([
+		["a public host", "http://evil.com"],
+		["a public host wearing a .svc-looking label", "http://x.svc.evil.com"],
+		["the bare label svc (a dot must precede the suffix)", "http://svc"],
+		[
+			"a userinfo trick (the .svc is the user, not the host)",
+			"http://a.svc@evil.com",
+		],
+		["a trailing dot (a different DNS name)", "http://connect.svc."],
+		[
+			"an empty label before the suffix (parses, resolves never)",
+			"http://.svc",
+		],
+		["an empty middle label", "http://x..svc"],
+	])(
+		"refuses cleartext http for a Connect host that is not cluster-local: %s",
+		(_name, host) => {
+			pulumi.runtime.setAllConfig({
+				"contract:vault": VAULT_ID,
+				"contract:connectHost": host,
+				"contract:connectToken": "t",
+			});
+			expect(() => getContractChannel()).toThrow(
+				/cleartext http for a host that is not cluster-local/,
+			);
+		},
+	);
+
+	it.each([
+		["a short-form service name", "http://connect.1password.svc"],
+		[
+			"a short-form service name with port",
+			"http://connect.1password.svc:8080",
+		],
+		["a full cluster domain", "http://connect.1password.svc.cluster.local"],
+		[
+			"a full cluster domain with port",
+			"http://connect.1password.svc.cluster.local:8080",
+		],
+		[
+			"mixed case (the URL parser lowercases the hostname)",
+			"http://OP-CONNECT.ONEPASSWORD.SVC.CLUSTER.LOCAL:8080",
+		],
+	])(
+		"accepts cleartext http for a cluster-local Connect host: %s",
+		(_name, host) => {
+			pulumi.runtime.setAllConfig({
+				"contract:vault": VAULT_ID,
+				"contract:connectHost": host,
+				"contract:connectToken": "t",
+			});
+			expect(getContractChannel()?.transport).toMatchObject({
+				kind: "connect",
+				host,
+			});
+		},
+	);
+
+	it("still forces https onto every host that does not spell one out", () => {
 		pulumi.runtime.setAllConfig({
 			"contract:vault": VAULT_ID,
-			"contract:connectHost": "http://c.example",
+			"contract:connectHost": "connect.example.com:8080",
 			"contract:connectToken": "t",
 		});
-		expect(() => getContractChannel()).toThrow(/cleartext http/);
+		expect(getContractChannel()?.transport).toMatchObject({
+			kind: "connect",
+			host: "https://connect.example.com:8080",
+		});
+		// Cluster-local does not change the default: cleartext must be spelled.
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": "connect.1password.svc:8080",
+			"contract:connectToken": "t",
+		});
+		expect(getContractChannel()?.transport).toMatchObject({
+			kind: "connect",
+			host: "https://connect.1password.svc:8080",
+		});
+	});
+
+	it("refuses a Connect host that is not a valid URL, before the first fetch, without echoing it", () => {
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": "https://not a url",
+			"contract:connectToken": "t",
+		});
+		let message = "";
+		try {
+			getContractChannel();
+		} catch (e) {
+			message = (e as Error).message;
+		}
+		expect(message).toMatch(/contract:connectHost is not a valid URL/);
+		expect(message).not.toContain("not a url");
+	});
+
+	// A `user:secret@` spelling in the host is never a way to authenticate
+	// (the connect token is), and must not leak through the error either.
+	it.each([
+		["on an https host", "https://user:secret@c.example"],
+		[
+			"on a cluster-local cleartext host the rule would otherwise accept",
+			"http://user:secret@connect.1password.svc:8080",
+		],
+	])("refuses URL user info in a Connect host: %s", (_name, host) => {
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": host,
+			"contract:connectToken": "t",
+		});
+		let message = "";
+		try {
+			getContractChannel();
+		} catch (e) {
+			message = (e as Error).message;
+		}
+		expect(message).toMatch(/contains URL user info/);
+		expect(message).not.toContain("secret");
+		expect(message).not.toContain("user:");
+	});
+
+	// The reader appends the Connect API paths to the host string itself, so
+	// a query or fragment in the configured value misroutes every request
+	// (a `?` swallows the appended path, a `#` truncates the URL) and only
+	// fails at the first fetch — the late failure this chokepoint exists to
+	// prevent. A path prefix, by contrast, joins deliberately (a
+	// reverse-proxied Connect) and stays allowed.
+	it.each([
+		["a query", "https://c.example?proxy=true"],
+		["a fragment", "https://c.example#connect"],
+		[
+			"a double-scheme paste (parses as host `wss`, path `//host`)",
+			"https://wss://host",
+		],
+	])(
+		"refuses a Connect host that is not a usable base URL: %s",
+		(_name, host) => {
+			pulumi.runtime.setAllConfig({
+				"contract:vault": VAULT_ID,
+				"contract:connectHost": host,
+				"contract:connectToken": "t",
+			});
+			expect(() => getContractChannel()).toThrow(
+				/must be a base URL — scheme, host, optional port/,
+			);
+		},
+	);
+
+	it("keeps accepting a path prefix (a reverse-proxied Connect), verbatim", () => {
+		pulumi.runtime.setAllConfig({
+			"contract:vault": VAULT_ID,
+			"contract:connectHost": "https://connect.example.com/1password",
+			"contract:connectToken": "t",
+		});
+		expect(getContractChannel()?.transport).toMatchObject({
+			kind: "connect",
+			host: "https://connect.example.com/1password",
+		});
 	});
 
 	it("refuses a vault that op would parse as a flag", () => {
