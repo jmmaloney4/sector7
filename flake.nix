@@ -29,7 +29,7 @@
       jackpkgs.projectRoot = ./.;
       jackpkgs.nodejs = {
         enable = true;
-        pnpmDepsHash = "sha256-VkUwHQX20oV7JHMnRAy5F32tXlntJXveRnQ1VWGlU5Y=";
+        pnpmDepsHash = "sha256-25LKSChqN2qqfzz3JwEKbV0RbjkhS7wZxYlJfRUt/hE=";
         projectRoot = ./.;
       };
       jackpkgs.checks.typescript.tsc.enable = true;
