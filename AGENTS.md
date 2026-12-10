@@ -1,3 +1,16 @@
+# Sector7 agent guide
+
+## Repository quick map
+
+- `.github/workflows/`: reusable GitHub Actions workflows and dogfood callers; `.github/actions/`: composite actions and their scripts.
+- `packages/sector7/`: TypeScript Pulumi components; inspect its `package.json` subpath exports, source modules, and `tests/` before editing the public API.
+- `provider/`: Go Pulumi resource provider and tests; `flake.nix` defines its package and version-stamping/test gates.
+- `renovate/`: reusable dependency-update presets; `.github/renovate.json5` configures this repository.
+- `flake.nix`, `justfile`, `package.json`: Nix dev shell/checks, shared recipes, and pnpm workspace entry points.
+- `docs/`: consumer-facing guides; `docs/internal/designs/`: ADRs; `docs/internal/plans/`: implementation plans. See `docs/README.md`.
+
+Start at the relevant subsystem and its tests/docs; avoid repeated repository-wide discovery. For Cursor Cloud environment setup, scoped validation, and handoff, consult `.cursor/CLOUD.md` alongside the existing rules below.
+
 ## Barrel exports and package import surfaces
 
 Barrel files (`index.ts` with re-exports) are fine for internal cohesion but require intentionality about what you surface to consumers.
@@ -20,16 +33,17 @@ This guide shows how to convert an existing workflow into a callable (reusable) 
 
 ### 1) Replace triggers with `workflow_call` and define inputs
 
-Require explicit inputs so the caller controls execution context.
+Define inputs so callers control repository/ref; use optional inputs with tiered defaults where fleet policy applies.
 
 ```yaml
 on:
   workflow_call:
     inputs:
       runs-on:
-        description: 'Runner label for all jobs'
-        required: true
+        description: 'Runner label(s) for all jobs (string label or JSON array of labels; self-hosted must include light or heavy)'
+        required: false
         type: string
+        default: '["self-hosted","heavy"]'
       repository:
         description: 'Repository to checkout and build (owner/repo)'
         required: true
@@ -42,7 +56,7 @@ on:
 
 Remove other triggers like `push`, `pull_request`, `workflow_dispatch` if you want callable-only.
 
-The `runs-on` input is required and is not inherited from callers; define it as a string input and use `${{ inputs.runs-on }}` for all jobs.
+The `runs-on` input is optional (default `["self-hosted","heavy"]`) and is not inherited from callers; define it as a string input (JSON array string when multiple labels) and parse it on jobs—for example `${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}`.
 
 ### 2) Use the input runner on all jobs
 

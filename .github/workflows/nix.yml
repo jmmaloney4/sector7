@@ -3,9 +3,9 @@ on:
   workflow_call:
     inputs:
       runs-on:
-        description: 'Runner label(s) for all jobs (string label or JSON array of labels)'
+        description: 'Runner label(s) for all jobs (string label or JSON array of labels; self-hosted must include light or heavy)'
         required: false
-        default: 'self-hosted'
+        default: '["self-hosted","heavy"]'
         type: string
       repository:
         description: 'Repository to checkout and build (format: owner/repo)'
@@ -20,6 +20,16 @@ on:
         required: false
         default: 'cavinsresearch'
         type: string
+      image-lists:
+        description: 'Newline-delimited paths, in the caller repository, of files listing images to publish by content: one `images.<name>` flake attribute name per line, `#` comments allowed. Each is pushed to ghcr.io/<image-namespace>/<name>:nix-<store hash of its out path> and skipped, after one evaluation, when that tag already exists, so a deploy can resolve the tag its own tree evaluates to (zeus#6973). Empty (default): none, and nothing about the run changes. Leave it empty on runs that should not publish (pull requests, gate dispatches).'
+        required: false
+        default: ''
+        type: string
+      images-only:
+        description: 'Skip the flake build matrix and only publish image-lists, for a commit the caller already checked (zeus#6838 skips main pushes whose commit passed a full check, and its images must still publish). Default false.'
+        required: false
+        default: false
+        type: boolean
       binary-cache-url:
         description: 'Optional full binary cache URL to add as a substituter (for example https://cache.example.com/cache)'
         required: false
@@ -40,6 +50,56 @@ on:
         required: false
         default: ''
         type: string
+      build-first:
+        description: 'Newline-delimited globs of "<category>.<name>" targets (e.g. packages.rust-test-deps) built in a first stage; the rest of the matrix starts only after that stage finishes. Name shared, expensive derivations that other checks depend on: a check needing one blocks on the nix daemon lock while holding a runner slot, so a one-stage matrix wastes slots (GitHub does not start matrix jobs in include order, so ordering alone does not help). Stage only: nothing is added or dropped. A failed first stage does not skip the second.'
+        required: false
+        default: ''
+        type: string
+      batch-size:
+        description: 'Pack the small build targets into batch jobs of this many targets each, so each one stops paying for its own runner, checkout, Nix setup and evaluation (zeus: 186 of 205 jobs ran under 5 min, ~66 s each of it fixed cost). A batch builds its targets one after another, keeps going past a failure, and annotates each failed target by name. 0 (the default) keeps one job per target. Images, build-first targets, targets with a meta.ci.runner hint, and `solo` matches always keep their own job.'
+        required: false
+        default: 0
+        type: number
+      solo:
+        description: 'Newline-delimited globs of "<category>.<name>" targets (e.g. checks.seed-reproducible) that keep their own job when batch-size is set. Name the long builds: a batch runs its targets in sequence, so one slow target delays the rest of its batch.'
+        required: false
+        default: ''
+        type: string
+      priority-runs-on:
+        description: 'Runner label(s) for the jobs that gate a run but build little: detect and build-first, which every later job waits on, and the final nix gate verdict (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
+        required: false
+        default: ''
+        type: string
+      warm-gate:
+        description: 'A "<category>.<name>" target the base branch warms into the binary cache with nix-warm.yml (e.g. packages.rust-test-deps). When it is uncached here and the base commit is still warming the same out path, detect fails fast and names the warm run instead of building it cold (zeus#6731). A PR that changes the target gets a different out path and builds it. Needs warm-base-sha and `statuses: read`.'
+        required: false
+        default: ''
+        type: string
+      warm-base-sha:
+        description: 'The base commit whose warm status warm-gate reads; pass github.event.pull_request.base.sha. Empty (push runs) skips the gate.'
+        required: false
+        default: ''
+        type: string
+      affected-base:
+        description: 'Build only what a change affects (zeus#6708): drop every target whose out path is the same at this commit, so the base built it already. Pass github.event.pull_request.base.sha on PR runs; empty (default, and push runs) builds the whole uncached matrix. A target missing or failing to evaluate at the base is kept, and a base that cannot be evaluated at all keeps the whole matrix with a warning.'
+        required: false
+        default: ''
+        type: string
+      warm-context:
+        description: 'Commit-status context nix-warm.yml posts; must match its `status-context`.'
+        required: false
+        default: 'nix-warm'
+        type: string
+      allow-unpatched-attic-client:
+        description: 'Emergency opt-out. When the patched attic client (bounded NAR channel) cannot be built or fetched, a job pushing to the binary cache fails, because nixpkgs'' unpatched client buffers whole NARs in memory and OOM-kills runners (seven#378). Set true to fall back to it with a warning instead.'
+        required: false
+        default: false
+        type: boolean
+      max-parallel:
+        description: 'How many matrix build jobs run at once. Set it to the number of runners the caller scale set can give this workflow; a job beyond that just queues.'
+        required: false
+        default: 2
+        type: number
     secrets:
       REGISTRY_PASSWORD:
         description: 'Registry password/token (usually GITHUB_TOKEN)'
@@ -49,19 +109,34 @@ on:
         required: false
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Superseded runs are never cancelled: GitHub keeps the running job plus only
+  # the newest pending one, so pushes coalesce and each finished run covers
+  # everything pushed so far. (Jack, 2026-11-09: cancelling a running check
+  # when a new commit lands wasted more than it saved.)
+  cancel-in-progress: false
 permissions:
   contents: read
   id-token: write
   packages: write
+  # warm-gate reads the base commit's warm status. A called workflow's block caps the
+  # caller's token, so this must be here as well as in the caller (zeus#6731: 403).
+  statuses: read
+env:
+  # Read by nix-setup/resolve-attic-client.sh in every job's attic steps.
+  ATTIC_CLIENT_ALLOW_STOCK: ${{ inputs.allow-unpatched-attic-client && '1' || '' }}
 jobs:
   detect:
     name: '☃️ detect flake outputs'
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
     outputs:
       build_matrix_include: ${{ steps.split.outputs.build_matrix_include }}
       build_has_work: ${{ steps.split.outputs.build_has_work }}
+      first_matrix_include: ${{ steps.split.outputs.first_matrix_include }}
+      first_has_work: ${{ steps.split.outputs.first_has_work }}
       images_to_push: ${{ steps.split.outputs.image_matrix }}
+      deferred_count: ${{ steps.split.outputs.deferred_count }}
+      deferred_names: ${{ steps.split.outputs.deferred_names }}
+      listed_images: ${{ steps.listed.outputs.listed_images }}
     env:
       # Provided so nix-setup can start `attic watch-store`, which seeds the
       # nix-eval-jobs closure built below into the cache for future runs.
@@ -71,10 +146,22 @@ jobs:
         with:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
-      - uses: jmmaloney4/sector7/.github/actions/nix-setup@main
+      # sector7's own actions run from this workflow's commit, so a caller's
+      # pin on the workflow pins every action it runs (zeus#5442). Keep this
+      # after any default-path checkout: that one cleans the workspace.
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          runs-on: ${{ inputs.runs-on }}
-          cache: ${{ !contains(inputs.runs-on, 'self-hosted') && inputs.binary-cache-url == '' }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.sector7/.github/actions/nix-setup
+        with:
+          runs-on: ${{ (inputs.priority-runs-on || inputs.runs-on) }}
+          cache: ${{ !contains((inputs.priority-runs-on || inputs.runs-on), 'self-hosted') && inputs.binary-cache-url == '' }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
           attic-endpoint: ${{ inputs.binary-cache-endpoint }}
@@ -82,35 +169,134 @@ jobs:
           attic-token: ${{ secrets.BINARY_CACHE_TOKEN }}
       - name: compute build-needed matrix via nix-eval-jobs
         id: compute
-        uses: jmmaloney4/sector7/.github/actions/compute-flake-build-matrix@main
+        if: ${{ !inputs.images-only }}
+        uses: ./.sector7/.github/actions/compute-flake-build-matrix
         with:
           probe-timeout-seconds: '180'
+          build-first: ${{ inputs.build-first }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
+      # Drop what the change leaves as the base had it (zeus#6708). Main's run owns those.
+      - name: affected filter
+        id: affected
+        if: ${{ !inputs.images-only }}
+        shell: 'nix shell nixpkgs#jq -c bash {0}'
+        env:
+          AFFECTED_BASE: ${{ inputs.affected-base }}
+          MATRIX: ${{ steps.compute.outputs.matrix_include }}
+        run: |
+          set -euo pipefail
+          actions=.sector7/.github/actions/compute-flake-build-matrix
+          matrix=$MATRIX
+          if [ -n "$AFFECTED_BASE" ] && [ "$(jq length <<<"$matrix")" -gt 0 ]; then
+            base=$(mktemp)
+            if bash "$actions/base-outs.sh" <<<"$matrix" >"$base"; then
+              matrix=$(BASE_OUTS=$base bash "$actions/affected-filter.sh" <<<"$matrix" 2>"$base.counts")
+              tee -a "$GITHUB_STEP_SUMMARY" <"$base.counts"
+            else
+              echo "::warning title=affected filter off::Could not evaluate the base $AFFECTED_BASE; building the whole uncached matrix."
+            fi
+          fi
+          echo "matrix_include=$(jq -c . <<<"$matrix")" >>"$GITHUB_OUTPUT"
+      # Fail fast rather than build what the base is warming right now (zeus#6731).
+      - name: warm gate
+        if: ${{ !inputs.images-only && inputs.warm-gate != '' && inputs.warm-base-sha != '' }}
+        shell: 'nix shell nixpkgs#jq nixpkgs#curl -c bash {0}'
+        env:
+          WARM_GATE: ${{ inputs.warm-gate }}
+          MATRIX: ${{ steps.affected.outputs.matrix_include }}
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ inputs.warm-base-sha }}
+          REPO: ${{ inputs.repository }}
+          CONTEXT: ${{ inputs.warm-context }}
+        run: |
+          set -euo pipefail
+          # The combined status holds the latest status per context, so a busy commit's
+          # older statuses cannot push the warm one off the page (up to 100 contexts).
+          # The gate only saves a cold build, so a failed read fails open: warn and build,
+          # which is what a run did before the gate existed.
+          if combined=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$REPO/commits/$BASE_SHA/status?per_page=100"); then
+            WARM_STATUS=$(jq -c --arg c "$CONTEXT" '.statuses | map(select(.context == $c)) | .[0] // empty' <<<"$combined")
+          else
+            echo "::warning title=warm gate read failed::Could not read $CONTEXT on $BASE_SHA (missing statuses: read, or an API error); building $WARM_GATE here if it is uncached."
+            WARM_STATUS=
+          fi
+          export WARM_STATUS
+          bash .sector7/.github/actions/compute-flake-build-matrix/warm-gate.sh <<<"$MATRIX"
       - name: split build and image matrices
         id: split
         shell: 'nix shell nixpkgs#jq -c bash {0}'
+        env:
+          BATCH_SIZE: ${{ inputs.batch-size }}
+          SOLO: ${{ inputs.solo }}
         run: |
           set -euo pipefail
-          matrix='${{ steps.compute.outputs.matrix_include }}'
-          build_matrix=$(echo "$matrix" | jq -c '[ .[] | select(.is_image != true) ]')
-          image_names=$(echo "$matrix" | jq -c '[ .[] | select(.is_image == true) | .name ]')
-          build_has_work=$(if [ "$build_matrix" = '[]' ]; then echo false; else echo true; fi)
-          echo "Found build entries: $build_matrix"
-          echo "Found images: $image_names"
-          echo "build_matrix_include=$build_matrix" >> "$GITHUB_OUTPUT"
-          echo "build_has_work=$build_has_work" >> "$GITHUB_OUTPUT"
-          echo "image_matrix=$image_names" >> "$GITHUB_OUTPUT"
-  build:
-    name: "👷‍♂️ ${{ matrix.category }}.${{ matrix.system }}.${{ matrix.name }}"
+          # images-only skipped the steps that compute it: an empty matrix.
+          matrix='${{ steps.affected.outputs.matrix_include || '[]' }}'
+          actions=.sector7/.github/actions/compute-flake-build-matrix
+          bash "$actions/batch-matrix.sh" <<<"$matrix" | bash "$actions/split-matrix.sh" | tee -a "$GITHUB_OUTPUT"
+      - name: listed images
+        id: listed
+        shell: 'nix shell nixpkgs#jq -c bash {0}'
+        env:
+          IMAGE_LISTS: ${{ inputs.image-lists }}
+          IMAGES_ONLY: ${{ inputs.images-only }}
+        # pipefail: a refused list must fail detect, not pass through tee as "no images".
+        run: |
+          set -euo pipefail
+          bash .sector7/.github/actions/compute-flake-build-matrix/listed-images.sh | tee -a "$GITHUB_OUTPUT"
+  build-first:
+    # Stage 1: the caller's `build-first` targets (shared, expensive derivations).
+    # Empty unless the caller sets that input. See the input's description.
+    name: "🧱 ${{ matrix.category }}.${{ matrix.system }}.${{ matrix.name }}"
     needs: [detect]
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
-    if: ${{ needs.detect.outputs.build_has_work == 'true' }}
-    env:
-      BINARY_CACHE_TOKEN: ${{ secrets.BINARY_CACHE_TOKEN }}
+    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides priority-runs-on / runs-on.
+    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on)) }}
+    if: ${{ needs.detect.outputs.first_has_work == 'true' }}
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        include: ${{ fromJson(needs.detect.outputs.first_matrix_include) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+      # sector7's own actions run from this workflow's commit, so a caller's
+      # pin on the workflow pins every action it runs (zeus#5442). Keep this
+      # after any default-path checkout: that one cleans the workspace.
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.sector7/.github/actions/nix-build-attr-v2
+        with:
+          flake-attr: ${{ matrix.flake_attr }}
+          runs-on: ${{ matrix.runs_on || (inputs.priority-runs-on || inputs.runs-on) }}
+          binary-cache-url: ${{ inputs.binary-cache-url }}
+          binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
+          binary-cache-endpoint: ${{ inputs.binary-cache-endpoint }}
+          binary-cache-name: ${{ inputs.binary-cache-name }}
+          attic-token: ${{ secrets.BINARY_CACHE_TOKEN }}
+  build:
+    name: "👷‍♂️ ${{ matrix.category }}.${{ matrix.system }}.${{ matrix.name }}"
+    # Runs after build-first whatever its result: a failed shared dependency
+    # must not hide the other checks' results. Skipped (no first-stage work) is
+    # the common case; only a cancelled run or a failed detect stops this.
+    needs: [detect, build-first]
+    # A derivation's `meta.ci.runner` (matrix.runs_on) overrides the caller's runs-on.
+    runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on) }}
+    if: ${{ !cancelled() && needs.detect.result == 'success' && needs.build-first.result != 'cancelled' && needs.detect.outputs.build_has_work == 'true' }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
       matrix:
         include: ${{ fromJson(needs.detect.outputs.build_matrix_include) }}
     steps:
@@ -118,30 +304,27 @@ jobs:
         with:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
-      - uses: jmmaloney4/sector7/.github/actions/nix-setup@main
+      # sector7's own actions run from this workflow's commit, so a caller's
+      # pin on the workflow pins every action it runs (zeus#5442). Keep this
+      # after any default-path checkout: that one cleans the workspace.
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          runs-on: ${{ inputs.runs-on }}
-          cache: ${{ !contains(inputs.runs-on, 'self-hosted') && inputs.binary-cache-url == '' }}
-          extra-substituters: ${{ inputs.binary-cache-url }}
-          extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
-          attic-endpoint: ${{ inputs.binary-cache-endpoint }}
-          attic-cache-name: ${{ inputs.binary-cache-name }}
-          attic-token: ${{ secrets.BINARY_CACHE_TOKEN }}
-      - name: "🚀 build with nix-fast-build"
-        shell: 'nix -L shell nixpkgs#nix-fast-build -c bash {0}'
-        run: |-
-          set -euo pipefail
-          attr='${{ matrix.flake_attr }}'
-          echo "Building via nix-fast-build: $attr"
-          nix-fast-build --skip-cached --no-nom --no-link -j 1 --flake "$attr"
-      - name: Push built store paths to binary cache
-        if: ${{ inputs.binary-cache-endpoint != '' && inputs.binary-cache-name != '' && env.BINARY_CACHE_TOKEN != '' }}
-        uses: jmmaloney4/sector7/.github/actions/push-attic-cache@main
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
-          attic-endpoint: ${{ inputs.binary-cache-endpoint }}
-          attic-cache-name: ${{ inputs.binary-cache-name }}
-          attic-token: ${{ env.BINARY_CACHE_TOKEN }}
+          runs-on: ${{ matrix.runs_on || inputs.runs-on }}
+          binary-cache-url: ${{ inputs.binary-cache-url }}
+          binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
+          binary-cache-endpoint: ${{ inputs.binary-cache-endpoint }}
+          binary-cache-name: ${{ inputs.binary-cache-name }}
+          attic-token: ${{ secrets.BINARY_CACHE_TOKEN }}
   build-and-push-images:
     name: "🐳 build+push ${{ matrix.package-name }}"
     needs: [detect]
@@ -150,7 +333,11 @@ jobs:
       fail-fast: false
       matrix:
         package-name: ${{ fromJson(needs.detect.outputs.images_to_push) }}
-    uses: jmmaloney4/sector7/.github/workflows/push-nix-image.yml@main
+    # A job-level `uses:` takes no expressions, and GitHub does not document
+    # what `./` resolves to in a workflow called from another repo, so this
+    # one is pinned by SHA: it lags this file by one commit until Renovate
+    # bumps it (zeus#5442).
+    uses: jmmaloney4/sector7/.github/workflows/push-nix-image.yml@e71e2e15751ea6ba130780eba0a63f68a437d496 # main
     with:
       runs-on: ${{ inputs.runs-on }}
       package-name: ${{ matrix.package-name }}
@@ -165,3 +352,88 @@ jobs:
     secrets:
       REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
       BINARY_CACHE_TOKEN: ${{ secrets.BINARY_CACHE_TOKEN }}
+  publish-listed-images:
+    # The caller's image-lists, by content tag. After the build stages, so an image's
+    # closure substitutes from the binary cache instead of being built a second time
+    # beside its own build job. An image whose tag exists costs one evaluation.
+    name: "🐳 publish ${{ matrix.name }}"
+    needs: [detect, build-first, build]
+    if: ${{ !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.listed_images != '[]' && needs.detect.outputs.listed_images != '' }}
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        include: ${{ fromJson(needs.detect.outputs.listed_images) }}
+    env:
+      BINARY_CACHE_TOKEN: ${{ secrets.BINARY_CACHE_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # Runs this workflow's own commit of the action, so it never lags this file
+      # the way the pinned push-nix-image.yml above does (zeus#5442).
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.sector7/.github/actions/nix-setup
+        with:
+          runs-on: ${{ inputs.runs-on }}
+          cache: ${{ !contains(inputs.runs-on, 'self-hosted') && inputs.binary-cache-url == '' }}
+          extra-substituters: ${{ inputs.binary-cache-url }}
+          extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
+      - name: publish ${{ matrix.flake_attr }}
+        id: push
+        uses: ./.sector7/.github/actions/push-nix-image
+        with:
+          package-name: ${{ matrix.name }}
+          image-name: ${{ matrix.name }}
+          flake-attr: ${{ matrix.flake_attr }}
+          content-tag: 'true'
+          namespace: ${{ inputs.image-namespace }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+      - name: push the image derivation to the binary cache
+        if: ${{ steps.push.outputs.pushed == 'true' && inputs.binary-cache-endpoint != '' && inputs.binary-cache-name != '' && env.BINARY_CACHE_TOKEN != '' }}
+        uses: ./.sector7/.github/actions/push-attic-cache
+        with:
+          flake-attr: ${{ matrix.flake_attr }}
+          attic-endpoint: ${{ inputs.binary-cache-endpoint }}
+          attic-cache-name: ${{ inputs.binary-cache-name }}
+          attic-token: ${{ env.BINARY_CACHE_TOKEN }}
+  gate:
+    # One stable check name for branch protection. The matrix jobs above are named
+    # per flake output, so requiring them one by one never covers a new check and
+    # blocks forever on a removed one. Skipped is fine (no checks, no images);
+    # failed or cancelled is not, and a skipped `build` after a failed `detect`
+    # still fails here because `detect` is in `needs`. It also fails when detect
+    # deferred targets over GitHub's matrix limit: those were never built.
+    name: '✅ nix gate'
+    if: ${{ always() }}
+    needs: [detect, build-first, build, build-and-push-images, publish-listed-images]
+    # The verdict needs no Nix and no build capacity, only a runner. On the heavy pool
+    # it queued 55 min behind builds after every build had passed (sector7 run
+    # 47388944401), so a run's verdict arrived last or never; it goes with detect.
+    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
+    steps:
+      - name: check out sector7 at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sector7
+          sparse-checkout: /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Fail unless every nix job succeeded or was skipped and nothing was deferred
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: bash .sector7/.github/actions/compute-flake-build-matrix/gate-verdict.sh

@@ -11,7 +11,7 @@ permissions: # required by the action
   pull-requests: write
 jobs:
   deploy:
-    runs-on: self-hosted
+    runs-on: [self-hosted, heavy]
     permissions:
       id-token: write
       actions: read
@@ -22,9 +22,9 @@ jobs:
       DIST: research/_site
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jmmaloney4/sector7/.github/actions/nix-setup@main
+      - uses: ./.github/actions/nix-setup
         with:
-          runs-on: self-hosted
+          runs-on: '["self-hosted","heavy"]'
           cache: false
       - name: Build site with Nix
         run: |
@@ -42,7 +42,7 @@ jobs:
           fi
       - name: Deploy to Cloudflare Pages
         id: pages
-        uses: andykenward/github-actions-cloudflare-pages@6ef4e36d90efd24526eb81a38ae463c1169905ef # v3.6.0
+        uses: andykenward/github-actions-cloudflare-pages@f3b833c8f206f03c6ce74daea7a6fa8ae5c279ff # v3.6.1
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

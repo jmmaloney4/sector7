@@ -7,7 +7,8 @@
 # Nix daemon (DeterminateSystems installer), so a post-build-hook would run as
 # root in the daemon's restricted context AND would *fail the build* if it
 # errored. `attic watch-store` runs as the runner user, needs no daemon/root
-# config, and is strictly best-effort — it never fails the job.
+# config, and its uploads are best-effort — they never fail the job. Resolving a
+# safe client is not: see below.
 #
 # Two payoffs:
 #   1. Resilient seeding — a job cancelled mid-build (concurrency
@@ -34,16 +35,17 @@ fi
 # "command not found" at login/watch-store time (garden#1048). Use an explicit
 # path instead of relying on PATH. attic-client is in nixpkgs (substituted from
 # cache.nixos.org), so this does not build.
-attic="$(command -v attic 2>/dev/null || true)"
-if [ -z "$attic" ]; then
-  echo "Resolving attic-client from nixpkgs..."
-  attic_out="$(nix build --no-link --print-out-paths nixpkgs#attic-client 2>/dev/null | head -n1 || true)"
-  if [ -z "$attic_out" ] || [ ! -x "$attic_out/bin/attic" ]; then
-    echo "::warning::failed to resolve attic-client; skipping watch-store"
-    exit 0
-  fi
-  attic="$attic_out/bin/attic"
+#
+# resolve-attic-client.sh gives this repo's patched client (bounded NAR channel,
+# seven#378). If it cannot, the step fails: watching the store with the unpatched
+# client is what OOM-killed runners. ATTIC_CLIENT_ALLOW_STOCK=1 overrides that.
+echo "Resolving attic client..."
+attic="$(bash "$(dirname "${BASH_SOURCE[0]}")/resolve-attic-client.sh")" || exit 1
+if [ -z "$attic" ] || [ ! -x "$attic" ]; then
+  echo "::error::attic client resolved to '$attic', which is not executable" >&2
+  exit 1
 fi
+echo "Using attic client: $attic"
 
 # Isolate the attic client state to a per-job config dir so the token is not
 # written into the runner's shared $HOME config (defence-in-depth; our runners
@@ -67,6 +69,13 @@ echo "Starting 'attic watch-store -j 1 $server:$cache' in the background (log: $
 #
 # Cap upload jobs at 1. attic defaults to 5 parallel uploads and atticd has
 # no server-side concurrency limit, which OOMs the cache (room-of-requirement/seven#81).
-setsid "$attic" watch-store -j 1 "$server:$cache" </dev/null >"$log" 2>&1 &
+#
+# Cap its memory too (room-of-requirement/seven#378): the client buffers a whole
+# large NAR when the upload lags, which OOM-killed the runner pod. The
+# supervisor limits each watcher's data segment and restarts it if the cap
+# kills it, so the runner survives.
+: >"$log"
+ATTIC_BIN="$attic" ATTIC_TARGET="$server:$cache" ATTIC_LOG="$log" \
+  setsid bash "$(dirname "${BASH_SOURCE[0]}")/supervise-attic-watch-store.sh" </dev/null >/dev/null 2>&1 &
 disown || true
 echo "attic watch-store started (pid $!)"

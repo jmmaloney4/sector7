@@ -77,35 +77,20 @@ command -v ionice >/dev/null 2>&1 && lowprio+=(ionice -c2 -n7)
 
 # Transform nix-eval-jobs output to matrix format
 echo "Processing nix-eval-jobs output..." >&2
-all_outputs=$(nix -L run nixpkgs#jq -- -s -c --arg system "$system" '
-    map(select(type == "object" and .attr != null))
-    | map(
-        (.attr | split(".")) as $parts
-        | ($parts[1:] | join(".")) as $name
-        | {
-          attr: .attr,
-          category: ($parts[0] // "unknown"),
-          system:   $system,
-          name:     ($name // "default"),
-          flake_attr: (".#" + $parts[0] + "." + $system + "." + $name),
-          cached: ((.cacheStatus == "cached") or (.cacheStatus == "local") or (.isCached == true)),
-          store_path: (.outputs.out // (.drvPath // "unknown")),
-          is_image: (($parts[-1] // "") | endswith("-image")) // false,
-          ci_skip: ((.meta.ci.skip? == true) // false)
-        }
-      )
-  ' "$tmp_all")
+all_outputs=$(nix -L run nixpkgs#jq -- -s -c --arg system "$system" -f "${GITHUB_ACTION_PATH}/annotate.jq" "$tmp_all")
 
 echo "All detected outputs: $all_outputs"
 
 # Build include array from only uncached, buildable outputs OR container images (which must be pushed regardless of cache)
-include_array=$(nix -L run nixpkgs#jq -- -c '
-  map(select(.ci_skip != true and (.cached == false or .is_image == true)))
-  | map(select((.category | test("^(packages|checks)$")) or .is_image == true))
-  | map({category, system, name, flake_attr} + (if .is_image then {is_image: .is_image} else {} end))
-' <<<"$all_outputs")
+include_array=$(nix -L run nixpkgs#jq -- -c -f "${GITHUB_ACTION_PATH}/include.jq" <<<"$all_outputs")
 
-echo "Computed include (uncached only): $include_array"
+# Caller-specified first stage: mark these targets (see mark-build-first.sh).
+# jq is not on the runner's PATH, so run it under `nix shell` like the other steps.
+if [ -n "${INPUT_BUILD_FIRST//[[:space:]]/}" ]; then
+  include_array=$(BUILD_FIRST="$INPUT_BUILD_FIRST" nix -L shell nixpkgs#jq -c bash "${GITHUB_ACTION_PATH}/mark-build-first.sh" <<<"$include_array")
+fi
+
+echo "Computed include (uncached only, build-first marked): $include_array"
 
 # Compute boolean flag indicating whether there is any work to do
 has_work=$(nix -L run nixpkgs#jq -- -rc 'if (length > 0) then "true" else "false" end' <<<"$include_array")

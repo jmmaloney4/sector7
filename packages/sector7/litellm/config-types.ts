@@ -291,5 +291,11 @@ export interface LiteLLMTeamArgs extends LiteLLMAdminTargetArgs {
 	maxBudget?: pulumi.Input<number>;
 	budgetDuration?: pulumi.Input<string>;
 	tags?: pulumi.Input<pulumi.Input<string>[]>;
+	/**
+	 * Metadata keys this resource owns. On update the provider reads the team's
+	 * current metadata and changes only these keys (plus any it previously set
+	 * and you have since removed); metadata written by other owners, such as
+	 * LiteLLM's per-team `logging` callback routing, is left untouched.
+	 */
 	metadata?: pulumi.Input<Record<string, pulumi.Input<string>>>;
 }

@@ -15,8 +15,9 @@ inputs:
     description: 'Image name in registry (defaults to package-name without -image suffix)'
     required: false
   tags:
-    description: 'Comma-separated list of tags'
-    required: true
+    description: 'Comma-separated list of tags. May be empty when content-tag is true.'
+    required: false
+    default: ''
   system:
     description: 'Nix system'
     required: false
@@ -27,10 +28,23 @@ inputs:
   registry-password:
     description: 'Registry password/token'
     required: true
+  flake-attr:
+    description: 'Flake attribute of the image (e.g. .#images.apollo). Empty (default): .#packages.<system>.<package-name>'
+    required: false
+    default: ''
+  content-tag:
+    description: 'true: also push the tag nix-<store hash of the image out path>, and build and push nothing when that tag is already in the registry, so an unchanged image costs one evaluation. Default false: the tags input only, always built and pushed.'
+    required: false
+    default: 'false'
+outputs:
+  pushed:
+    description: 'true when this run built and pushed the image; false when its content tag was already present'
+    value: ${{ steps.push.outputs.pushed }}
 runs:
   using: "composite"
   steps:
-    - shell: bash
+    - id: push
+      shell: bash
       env:
         INPUT_PACKAGE_NAME: ${{ inputs.package-name }}
         INPUT_REGISTRY: ${{ inputs.registry }}
@@ -40,4 +54,6 @@ runs:
         INPUT_SYSTEM: ${{ inputs.system }}
         INPUT_REGISTRY_USERNAME: ${{ inputs.registry-username }}
         INPUT_REGISTRY_PASSWORD: ${{ inputs.registry-password }}
+        INPUT_FLAKE_ATTR: ${{ inputs.flake-attr }}
+        INPUT_CONTENT_TAG: ${{ inputs.content-tag }}
       run: $GITHUB_ACTION_PATH/main.sh

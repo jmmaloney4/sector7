@@ -9,9 +9,10 @@ This repository provides reusable GitHub Actions workflows for common CI/CD task
 - **Path**: `.github/workflows/rust.yml` (callable-only)
 - **Purpose**: Run Rust CI (cargo check, test with nextest + JUnit, clippy formatting)
 - **Required inputs**:
-  - **runs-on**: Runner label (e.g., `ubuntu-latest` or your self-hosted label)
   - **repository**: Repository to checkout (`owner/repo`), typically `${{ github.repository }}`
   - **ref**: Git ref to build, typically `${{ github.ref }}`
+- **Optional inputs**:
+  - **runs-on**: Defaults to `["self-hosted","heavy"]`. Runner label (e.g., `ubuntu-latest`) or a self-hosted label list. Self-hosted ARC runners must include a tier label: `light` or `heavy` (for example `["self-hosted","heavy"]`).
 
 #### Minimal consumer workflow (copy-paste)
 
@@ -42,16 +43,46 @@ jobs:
 - **Path**: `.github/workflows/nix.yml` (callable-only)
 - **Purpose**: Build uncached Nix flake outputs for the calling repository
 - **Required inputs**:
-  - **runs-on**: Runner label (e.g., `ubuntu-latest` or your self-hosted label). For multiple labels, pass a JSON array string like `["self-hosted","linux","x64"]`.
   - **repository**: Repository to build (`owner/repo`), typically `${{ github.repository }}`
   - **ref**: Git ref to build, typically `${{ github.ref }}`
 - **Optional inputs**:
+  - **runs-on**: Defaults to `["self-hosted","heavy"]`. Runner label (e.g., `ubuntu-latest`) or a self-hosted label list. Self-hosted ARC runners must include a tier label: `light` or `heavy` (for example `["self-hosted","heavy"]`). For multiple labels, pass a JSON array string like `["self-hosted","heavy","linux","x64"]`.
   - **binary-cache-url**: Full substituter URL for an extra binary cache (for example `https://attic.example.com/cache`)
   - **binary-cache-public-key**: Trusted public key for that binary cache
   - **binary-cache-endpoint**: Attic server root URL used for `attic login` before cache pushes
   - **binary-cache-name**: Attic cache name used for cache pushes
+  - **max-parallel**: Number. Defaults to `2`. How many matrix build jobs run at once. Match it to the runners the caller's scale set can give this workflow: a job beyond that queues, so a larger value only adds waiting jobs. Set `1` to serialize, as the workflow did before this input existed.
+  - **build-first**: String, newline-delimited shell globs matched against `<category>.<name>` (for example `packages.rust-test-deps`). Matching targets are built in a first job stage (`build-first`); the rest of the matrix starts only after that stage finishes, whatever its result. Name shared, expensive derivations that other checks depend on: a check that needs one blocks on the nix daemon's lock for it while holding a runner slot, so a single-stage matrix wastes slots, and GitHub does not start matrix jobs in `include` order, so ordering alone does not help. The cost: checks that do not depend on the shared build also wait for the first stage. Nothing is added or dropped. A pattern that matches nothing (already cached, or misspelled) logs a notice and is otherwise ignored.
+  - **batch-size**: Number. Defaults to `0`. Pack small build targets into batch jobs of this many targets each, so each one stops paying for its own runner, checkout, Nix setup and evaluation. A batch builds its targets one after another, keeps going past a failure, and annotates each failed target by name. `0` keeps one job per target. Images, build-first targets, targets with a `meta.ci.runner` hint, and `solo` matches always keep their own job.
+  - **solo**: String, newline-delimited globs matched against `<category>.<name>` (for example `checks.seed-reproducible`). Those targets keep their own job when `batch-size` is set. Name the long builds: a batch runs its targets in sequence, so one slow target delays the rest of its batch.
+  - **priority-runs-on**: Runner label(s) for detect and build-first, the two jobs every other job waits on, and the final `✅ nix gate` verdict, which builds nothing (it waited 55 min for a heavy runner after every build passed) (same format as `runs-on`; empty = `runs-on`). Point it at a small always-warm pool so a run fans out without queueing behind other runs' builds (zeus#6708). A `meta.ci.runner` hint still wins for a build-first target. The pool must be warm-store (host nix-daemon), or detect evaluates on a cold store.
+  - **warm-gate**, **warm-base-sha**, **warm-context**: fail a PR's detect fast, naming the warm run, when a target its base branch warms with `nix-warm.yml` is uncached here and the base is still warming the same out path (zeus#6731). A PR that changes the target builds it. Pass `warm-base-sha: ${{ github.event.pull_request.base.sha }}`. A pending warm older than 180 minutes, a failed status read, a success whose output has since been evicted, or a failed or errored warm status, warns and builds instead of failing fast.
+  - **affected-base**: build only what a change affects (zeus#6708). Detect evaluates the still-uncached targets at this commit and drops each one whose out path is unchanged, since the base built it. Pass `affected-base: ${{ github.event.pull_request.base.sha }}`; leave it empty on push runs, which build the whole matrix. A target missing or unevaluable at the base is kept; if the base cannot be evaluated at all, the whole matrix builds with a warning. The run summary prints how many targets were kept.
+- **Caller permissions**: `contents: read`, `id-token: write`, `packages: write`, `statuses: read`. A called workflow can only narrow the caller's token, so a caller without `statuses: read` fails at startup once it pins a sector7 that has the warm gate.
 - **Optional secrets**:
   - **BINARY_CACHE_TOKEN**: Attic token with push permission for `binary-cache-name`
+- **Per-derivation runner (`meta.ci.runner`)**: A derivation can pick the runner class its `build` / `build-first` job runs on, next to `meta.ci.skip`: set `meta.ci.runner` to a label string (`"heavy"`, becomes `["heavy"]`) or a list of labels (`["self-hosted" "heavy"]`, used verbatim). Without it the job uses `runs-on`. Nothing is guessed: a string does not gain `self-hosted`, so write the full list for ARC runners. It is a label only, not a CPU/memory request; each runner class's resources are set by its scale set. An empty value, a non-string label or any other type fails `detect`, naming the attribute, rather than falling back to `runs-on`. Because the hint comes from the flake under test, a PR can route its own build jobs to any runner class the caller's fleet offers; only use it where those classes are equally trusted. `max-parallel` stays one cap across all classes, and `detect`, the gate and image jobs stay on `runs-on`.
+- **Gate**: A final job named `✅ nix gate` always runs and fails unless every other job succeeded or was skipped. Require that one check (shown as `<caller job id> / ✅ nix gate`, for example `nix / ✅ nix gate`) in branch protection rather than the per-output matrix jobs, whose names change with the flake. It runs on the same `runs-on` as the other jobs. See [Required check for Renovate and automerge](#required-check-for-renovate-and-automerge) for what a green gate does and does not cover.
+- **Matrix limit**: GitHub refuses a matrix over 256 jobs, so each matrix keeps at most 256 targets (build-first in the caller's order, then checks before packages, then by name). If any target is left out, the gate fails and names them. What was built reaches the binary cache, so use **Re-run all jobs** or push to continue. **Re-run failed jobs** only repeats the gate.
+- **Concurrency**: One group per PR or ref, and a running job is never cancelled (`cancel-in-progress: false`, Jack 2026-11-09): GitHub keeps the running job plus only the newest pending run, so pushes coalesce and each finished run covers everything pushed so far.
+
+### ♨️ `nix-warm.yml`
+
+- **Path**: `.github/workflows/nix-warm.yml` (callable-only)
+- **Purpose**: Build one shared, expensive target (for example `packages.rust-test-deps`) on the base branch and push it to the binary cache, posting a commit status `<status-context>` (`warming|warmed <out path>`) around the build. Pair it with `nix.yml`'s `warm-gate` (zeus#6731).
+- **Inputs**: `repository`, `ref`, `target` (`<category>.<name>`), optional `system`, `status-context` (default `nix-warm`), the `binary-cache-*` inputs, and secret `BINARY_CACHE_TOKEN`.
+- **Caller**: a push-to-main workflow with `permissions: {contents: read, statuses: write}` and a concurrency group with `cancel-in-progress: false`.
+
+#### Required check for Renovate and automerge
+
+Mark exactly one check as required: **`nix / ✅ nix gate`**. That is the caller's job id (`nix`, the job that has `uses: jmmaloney4/sector7/.github/workflows/nix.yml@…`), then `/`, then the job name. A caller whose job has another id gets `<that id> / ✅ nix gate`; the job name `✅ nix gate` is fixed, with no matrix in it. It is the required context on sector7's own `main` (read from the branch protection and a commit's check runs on 2026-12-03, not assumed). Do not require the per-output jobs (`nix / 👷‍♂️ checks.x86_64-linux.…`): their names follow the flake, so a new check is never covered and a removed one blocks forever.
+
+Green means, for the runner's system (`detect` evaluates `packages.*` and `checks.*` for one system), that every output not marked `meta.ci.skip` either built or was already in a binary cache or the runner's store, and nothing was left out. It is red when:
+
+- `detect`, `build-first`, `build` or `build-and-push-images` ended `failure` or `cancelled`, including a `build` skipped because `detect` failed (the gate lists `detect` in `needs`); an output that fails to evaluate fails `detect` or, with no cache status, lands in the matrix as uncached and fails there;
+- `detect` deferred any target over GitHub's matrix limit, or reported no deferred count at all.
+
+Skipped is green on purpose, and that includes the case where every output was already cached: the matrix is then empty, `build` is skipped, and the gate passes. That is sound because cache status means the exact derivation, inputs and all, already built successfully; a failed build is never in the cache. This is also why a stale fixed-output hash cannot hide behind a cache: changing the hash changes the derivation, which is then uncached, built, and red. Its limits: other systems' outputs, `devShells` and other categories are not built, and `meta.ci.skip` outputs are skipped by design. The gate's verdict logic (`compute-flake-build-matrix/gate-verdict.sh`) is covered by `checks.gha-nix-matrix`, including the skipped, failed, deferred and missing-count cases.
 
 #### Minimal consumer workflow (copy-paste)
 
@@ -85,9 +116,9 @@ jobs:
       matrix:
         include:
           - name: linux
-            runs-on: '["self-hosted","linux","x64"]'
+            runs-on: '["self-hosted","heavy","linux","x64"]'
           - name: darwin
-            runs-on: '["self-hosted","macos","arm64"]'
+            runs-on: '["self-hosted","heavy","macos","arm64"]'
     uses: jmmaloney4/sector7/.github/workflows/nix.yml@main
     with:
       runs-on: ${{ matrix.runs-on }}
@@ -102,7 +133,7 @@ jobs:
   nix:
     uses: jmmaloney4/sector7/.github/workflows/nix.yml@main
     with:
-      runs-on: '["self-hosted","room-of-requirement"]'
+      runs-on: '["self-hosted","heavy","room-of-requirement"]'
       repository: ${{ github.repository }}
       ref: ${{ github.ref }}
       binary-cache-url: ${{ vars.ATTIC_CACHE_URL }}
@@ -119,6 +150,9 @@ This contract keeps the reusable workflow generic:
 - the caller decides which cache to use
 - Sector7 only wires the supplied cache into `nix.conf`, cache probing, and post-build Attic pushes
 - `nix-setup` runs `attic watch-store -j 1` and `push-attic-cache` runs `attic push -j 1 --stdin`. The attic client defaults to 5 parallel uploads; atticd has no server-side limit, so unbounded concurrency OOMs the cache (room-of-requirement/seven#81)
+- `push-attic-cache` treats the upload as a cache write, not the check: it retries `attic push` once after 15 s, then emits a `::warning` and leaves the step green so the build step's result stands. A failure to realize the outputs still fails the step.
+- `nix-setup` runs the watcher under `supervise-attic-watch-store.sh`: `ulimit -d` (2 GiB by default, `ATTIC_WATCH_MAX_DATA_KB`) caps its heap and the supervisor restarts it if the cap kills it. The attic client buffers a whole NAR in an unbounded channel when the upload lags (upstream zhaofengli/attic#233), which grew it to the heavy runner pod's `memory.max` (~5 GiB) and took `Runner.Listener` down with it ("runner lost communication"; room-of-requirement/seven#378). A path that blows the cap is not pushed by that job.
+- Both `nix-setup` (`watch-store`) and `push-attic-cache` (`attic push`) resolve their client through `nix-setup/resolve-attic-client.sh`: the root flake's `packages.<system>.attic-client` (stock attic plus `patches/attic-bounded-nar-channel.patch`, upstream zhaofengli/attic#362, which makes the NAR channel bounded so the dump waits for the upload and nothing is dropped), else nixpkgs' `attic-client` (then the cap above is the only protection). The patched build compiles once per node store, is bounded by `ATTIC_PATCHED_BUILD_TIMEOUT` (900 s) and never fails the step. Measured on x86_64-linux pushing one 1500 MB path to a local atticd: peak client RSS 1460-1516 MB stock, 35-36 MB patched; wall time equal when each runs first (55 s stock, 60 s patched). Drop the patch when #362 or #373 reaches nixpkgs' attic.
 
 Attic remains the default cache backend. The reusable `nix.yml` / `push-nix-image.yml` workflows are unchanged.
 
@@ -167,10 +201,10 @@ Do not use `Mic92/niks3-action` / `niks3-hook` here: those register a Nix `post-
 - **Path**: `.github/workflows/pnpm.yml` (callable-only)
 - **Purpose**: Publish pnpm packages to GitHub Container Registry (GHCR) with automatic version analysis
 - **Required inputs**:
-  - **runs-on**: Runner label (e.g., `ubuntu-latest` or your self-hosted label)
   - **repository**: Repository to checkout (`owner/repo`), typically `${{ github.repository }}`
   - **ref**: Git ref to build, typically `${{ github.ref }}`
 - **Optional inputs**:
+  - **runs-on**: Defaults to `["self-hosted","heavy"]`. Runner label (e.g., `ubuntu-latest`) or a self-hosted label list. Self-hosted ARC runners must include a tier label: `light` or `heavy` (for example `["self-hosted","heavy"]`).
   - **dry_run**: Run in dry-run mode (show analysis without publishing) - defaults to `false`
 
 #### Minimal consumer workflow (copy-paste)
@@ -212,19 +246,63 @@ jobs:
   - **pulumi_backend_url**: GCS bucket URL for Pulumi backend (e.g., `gs://my-bucket-name`)
   - **nodejs_package_manager**: `pnpm`, `npm`, or `none`
 - **Optional inputs**:
-  - **runs-on**: Runner label (defaults to `self-hosted`). For multiple labels, pass a JSON array string like `["self-hosted","linux","x64"]`.
+  - **runs-on**: Runner label (defaults to `["self-hosted","heavy"]`). For multiple labels, pass a JSON array string like `["self-hosted","heavy","linux","x64"]`.
   - **pr_number**: Declared unused. Accepted for caller compatibility; the workflow never reads it and nothing posts a comment.
   - **is_fork**: Whether the PR comes from a fork. When true, Attic push credentials are blanked even if a token is supplied.
   - **ignore_projects**: Comma-separated list of Pulumi project paths to skip when detecting stacks
+  - **stacks**: Comma-separated stack names the run covers (for example `prod`); empty means every stack. A name that matches no stack, or a filter that leaves no stack, fails the run. Use it to scope a scheduled `live` drift run to the stacks that deploy from the ref it previews.
   - **binary-cache-url**: Full substituter URL for an extra binary cache (for example `https://attic.example.com/cache`)
   - **binary-cache-public-key**: Trusted public key for that binary cache
   - **binary-cache-endpoint**: Attic server root URL used for `attic login` before cache pushes
   - **binary-cache-name**: Attic cache name used for cache pushes
+  - **drift_mode**: `off` (default), `code`, or `live`. See [Drift alerts](#drift-alerts).
+  - **drift_no_refresh_projects**: Comma-separated project paths that `live` previews without a refresh.
   - **preview_only**: Boolean. Default **`true`**. When true, every caller event (PR, `main` push, `v*` tag, `workflow_dispatch`) still runs `pulumi preview` and uploads artifacts, but **never** `pulumi up`. Consumers must pass `preview_only: false` to enable stage/prod deploys.
 - **Optional secrets**:
   - **BINARY_CACHE_TOKEN**: Attic token with push permission for `binary-cache-name`. Ignored for forks (`inputs.is_fork` blanks `attic-token` even if the caller supplies a token).
 
 **Safe by default.** Until a consumer opts in, CI cannot apply. Pass `preview_only: false` only when you intend `pulumi up` on `main` (stage) and `v*` tags (prod).
+
+#### Drift alerts
+
+`drift_mode` turns an out-of-sync stack into a failed check: that stack's matrix job goes red with an error annotation.
+
+| `drift_mode`    | Fails when                                                                  |
+| --------------- | --------------------------------------------------------------------------- |
+| `off` (default) | Never fails on changes                                                      |
+| `code`          | The preview shows changes: the code differs from Pulumi state               |
+| `live`          | Same, but the preview refreshes first, so out-of-band changes count as well |
+
+- `live` uses `pulumi preview --refresh`, which reads real infrastructure and writes no state. A stack whose resources cannot be refreshed safely goes in `drift_no_refresh_projects` and gets the `code` check.
+- A preview whose change count cannot be read fails as `unknown`, so a broken JSON preview cannot pass.
+- A stack this run has just deployed with `pulumi up` is not failed.
+- Use `push` to `main` for `code`, and add a `schedule` trigger for `live` to catch changes made outside Pulumi.
+
+`drift_issues: true` also files drift as GitHub issues. The caller must grant `issues: write`.
+
+- Each drifted `(project, stack)` gets one issue, labelled `pulumi-drift`. The label is created if it is missing.
+- A drifted stack is `drift`, `unknown` or `preview-failed`.
+- The issue body shows each mode's latest status and the resources that would change. Its state is kept in a marker comment.
+- While drift persists, each run updates the body. A comment is posted only when a mode's status changes.
+- The issue closes when every mode that reported a problem has a clean run again. A clean `code` run cannot close drift that only `live` saw.
+- Only runs on the default branch count, and a stack the run deployed is ignored.
+- Reconcile is commit-SHA-aware: the hidden marker stores a per-mode `sha` from the workflow run that last updated that mode, and the marker survives the issue closing. A result whose commit is behind the stored one, or diverged with an older committer time, is skipped instead of closing, updating or (when the issue was closed by a newer run) reopening, so a slow stale run cannot override a newer result. Skipped stacks are counted and listed as `skipped (stale run)` in the drift-issues job summary. Run results must carry a `sha` (`record` refuses to write one without). Only markers written before this guard omit `sha`, and those still reconcile normally. Ordering uses the GitHub compare API (`contents: read`); a 404 (a force-pushed-away commit) accepts the result with a warning, any other API error fails the job. The latest closed issue for a (project, stack) is chosen by creation order (not last-updated, which a comment on an older closed issue would bump) from one page of the 100 most recently created closed drift issues shared by all stacks; a mode that the open issue has not recorded yet is ordered against that closed marker too. If a stack's closed issue is not on that page the guard cannot see it and a stale result may open an issue as before; the job logs a notice naming the stack when the page was full.
+- Only the final `📋 drift issues` job has `issues: write`.
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+  actions: write
+  issues: write
+jobs:
+  pulumi:
+    uses: jmmaloney4/sector7/.github/workflows/pulumi.yml@<sha>
+    with:
+      drift_mode: ${{ github.event_name == 'schedule' && 'live' || 'code' }}
+      drift_issues: true
+      # ...
+```
 
 #### Migrating existing callers (sector7#410)
 
@@ -306,9 +384,10 @@ jobs:
 - **Purpose**: Automated Claude AI assistant for GitHub issues and comments
 - **Important**: Put all event-based `if:` conditions in the caller workflow. The reusable workflow runs under `workflow_call` and does not have access to original event payloads.
 - **Required inputs**:
-  - **runs-on**: Runner label (e.g., `ubuntu-latest` or your self-hosted label)
   - **repository**: Repository to checkout (`owner/repo`), typically `${{ github.repository }}`
   - **ref**: Git ref to build, typically `${{ github.ref }}`
+- **Optional inputs**:
+  - **runs-on**: Defaults to `["self-hosted","heavy"]`. Runner label (e.g., `ubuntu-latest`) or a self-hosted label list. Self-hosted ARC runners must include a tier label: `light` or `heavy` (for example `["self-hosted","heavy"]`).
 
 #### Minimal consumer workflow (copy-paste)
 
@@ -364,9 +443,10 @@ jobs:
 - **Purpose**: Automated Claude AI code review triggered by "claude review" comments
 - **Important**: Gate on event context in the caller workflow. The reusable workflow runs under `workflow_call` and cannot read `github.event.comment.*`.
 - **Required inputs**:
-  - **runs-on**: Runner label (e.g., `ubuntu-latest` or your self-hosted label)
   - **repository**: Repository to checkout (`owner/repo`), typically `${{ github.repository }}`
   - **ref**: Git ref to build, typically `${{ github.ref }}`
+- **Optional inputs**:
+  - **runs-on**: Defaults to `["self-hosted","heavy"]`. Runner label (e.g., `ubuntu-latest`) or a self-hosted label list. Self-hosted ARC runners must include a tier label: `light` or `heavy` (for example `["self-hosted","heavy"]`).
 - **Required secrets**:
   - **CLAUDE_CODE_OAUTH_TOKEN**: Claude Code OAuth token for authentication
 
@@ -423,9 +503,43 @@ jobs:
   - **pr_number**: Pull request number (for commenting)
   - **pr_url**: Pull request URL (for placeholder content)
 - **Optional inputs**:
-  - **runs-on**: Runner label (defaults to `ubuntu-latest`)
+  - **runs-on**: Runner label(s) (defaults to `["self-hosted","heavy"]`). Self-hosted ARC runners must include a tier label: `light` or `heavy`.
   - **base_ref**: Base branch/ref to compare against (defaults to `main`)
   - **adr_glob**: ADR file glob to watch (defaults to `docs/internal/decisions/*.md`)
+  - **post-generate-command**: Optional bash run after the placeholder stub is written and before commit (forwarded to `create-adr-placeholder`; default empty)
+
+The reusable workflow's `Create and push placeholder` step calls the composite action
+`.github/actions/create-adr-placeholder` (also usable directly from a caller workflow) and forwards the `post-generate-command` input to it.
+
+#### Placeholder stub shape (formatter-clean)
+
+Stubs are written to match what **mdformat** and **treefmt** expect on a clean tree:
+
+- YAML front matter with `id`, `title`, `status: proposed`, and `date` (UTC `YYYY-MM-DD`).
+- `title` is a YAML plain scalar when safe; quoted only when YAML would mis-parse it (for example titles containing `: `, trailing `:`, whitespace-free titles that contain a digit, bool/null-like tokens, or other YAML 1.1 edge cases). Plain titles such as `Plain Title` stay unquoted.
+- A blank line after the closing `---`, then `# ADR <n>: <title>`, another blank line, metadata lines, the related PR link, and the standard placeholder body.
+- A trailing newline at end of file.
+
+#### Composite action: `create-adr-placeholder`
+
+- **Path**: `.github/actions/create-adr-placeholder`
+- **Inputs** (in addition to `adr_files`, `pr_url`, and the existing optional fields): **`post-generate-command`** (default empty).
+
+When non-empty, the action runs the value as a **bash** command in the consumer checkout after writing stub(s) and before commit/push. Empty skips the hook. If the command fails, the action exits without committing or pushing. After a successful hook, staging is limited to the stub file(s) this action wrote plus paths the hook created or modified; pre-existing dirty or untracked files the hook did not touch stay unstaged. The hook expects a clean checkout and does not preserve pre-existing staged changes.
+
+Example hook (also cited in `action.yml`):
+
+```yaml
+- uses: jmmaloney4/sector7/.github/actions/create-adr-placeholder@main
+  with:
+    adr_files: /tmp/new_adrs.txt
+    pr_url: ${{ github.event.pull_request.html_url }}
+    pr_number: ${{ github.event.pull_request.number }}
+    base_branch: main
+    post-generate-command: nix fmt && python scripts/generate_internal_indexes.py
+```
+
+When you call `adr-management.yml`, pass the same `post-generate-command` value on the workflow's `with:` map (see below) instead of invoking the composite action directly.
 
 #### Minimal consumer workflow (copy-paste)
 
@@ -452,6 +566,7 @@ jobs:
       adr_glob: 'docs/internal/decisions/*.md'
       pr_number: ${{ github.event.pull_request.number }}
       pr_url: ${{ github.event.pull_request.html_url }}
+      # post-generate-command: nix fmt && python scripts/generate_internal_indexes.py
 ```
 
 #### Security: `pull_request_target` and fork PRs
