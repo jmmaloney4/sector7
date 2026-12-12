@@ -67,4 +67,19 @@ img_dup="$(jq -c '. + {is_image:true, cached:true, flake_attr:".#packages.x.img"
 got="$(inc <<<"[$base,$img_dup]" | jq -c 'map(.flake_attr)')"
 [ "$got" = '[".#packages.x.a",".#packages.x.img"]' ] || fail "image sharing a store_path was dropped: $got"
 
+# The survivor carries its twins as aliases, and their runner hint; build-first and
+# solo patterns naming a dropped twin still find it. Conflicting hints are an error.
+got="$(inc <<<"[$dup_pkg,$dup_chk]" | jq -c '.[0] | [.flake_attr, .aliases]')"
+[ "$got" = '[".#checks.x.d",["packages.d"]]' ] || fail "survivor lacks aliases: $got"
+got="$(inc <<<"[$(jq -c '. + {runner:"heavy"}' <<<"$dup_pkg"),$dup_chk]" | jq -r '.[0].runs_on')"
+[ "$got" = '["heavy"]' ] || fail "twin runner hint dropped: $got"
+if out="$(inc <<<"[$(jq -c '. + {runner:"heavy"}' <<<"$dup_pkg"),$(jq -c '. + {runner:"light"}' <<<"$dup_chk")]" 2>&1)"; then
+  fail "conflicting twin hints accepted: $out"
+fi
+case $out in *".#checks.x.d"*".#packages.x.d"*"different meta.ci.runner"*) ;; *) fail "conflicting hints error unclear: $out" ;; esac
+got="$(inc <<<"[$base,$dup_pkg,$dup_chk]" | BUILD_FIRST='packages.d' bash "$here/mark-build-first.sh" 2>/dev/null | jq -c 'map([.flake_attr, .first])')"
+[ "$got" = '[[".#checks.x.d",true],[".#packages.x.a",false]]' ] || fail "build-first misses an alias: $got"
+got="$(inc <<<"[$base,$dup_pkg,$dup_chk]" | SOLO='packages.d' BATCH_SIZE=32 bash "$here/batch-matrix.sh" | jq -c 'map(.flake_attr)')"
+[ "$got" = '[".#checks.x.d",".#packages.x.a"]' ] || fail "solo misses an alias: $got"
+
 echo "ok"

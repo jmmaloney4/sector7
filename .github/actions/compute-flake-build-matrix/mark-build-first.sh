@@ -43,18 +43,22 @@ none=${#patterns[@]}
 ranks=()
 matched=()
 for ((i = 0; i < none; i++)); do matched[i]=0; done
-while IFS= read -r key; do
+# keys: "<category>.<name>" plus include.jq's `aliases` (twins sharing the out path).
+while IFS= read -r keys; do
   rank=$none
   for ((i = 0; i < none; i++)); do
-    # shellcheck disable=SC2053 # unquoted on purpose: the pattern is a glob
-    if [[ $key == ${patterns[i]} ]]; then
-      rank=$i
-      matched[i]=1
-      break
-    fi
+    read -r -a karr <<<"$keys"
+    for key in "${karr[@]}"; do
+      # shellcheck disable=SC2053 # unquoted on purpose: the pattern is a glob
+      if [[ $key == ${patterns[i]} ]]; then
+        rank=$i
+        matched[i]=1
+        break 2
+      fi
+    done
   done
   ranks+=("$rank")
-done < <(jq -r '.[] | "\(.category).\(.name)"' <<<"$matrix")
+done < <(jq -r '.[] | ["\(.category).\(.name)"] + (.aliases // []) | join(" ")' <<<"$matrix")
 
 for ((i = 0; i < none; i++)); do
   if [ "${matched[i]}" -eq 0 ]; then

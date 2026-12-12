@@ -32,11 +32,21 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
 # the host daemon's build lock, then pushed the same large path to attic at once
 # (zeus run 49004248262: upload-path connection timeouts, a 46 min hang). Keep one
 # entry per store_path, preferring `checks` and then the lowest flake_attr, in input
-# order. Images are exempt: each is its own push target.
+# order. The dropped twins' "<category>.<name>" go in `aliases`, which build-first and
+# solo patterns also match, so naming either twin keeps working. A runner hint on any
+# twin carries over; twins with different hints are an error naming both, since one
+# job cannot honour two. Images are exempt: each is its own push target.
 | to_entries
 | (map(select(.value.is_image != true))
    | group_by(.value.store_path)
-   | map(sort_by([(if .value.category == "checks" then 0 else 1 end), .value.flake_attr]) | .[0])
+   | map(sort_by([(if .value.category == "checks" then 0 else 1 end), .value.flake_attr])
+         | (map(.value.runs_on | select(. != null)) | unique) as $hints
+         | if ($hints | length) > 1
+           then error("\(map(.value.flake_attr) | join(", ")) share \(.[0].value.store_path) but carry different meta.ci.runner hints: \($hints | join(", "))")
+           else .[0] + {value: (.[0].value
+                  + (if ($hints | length) == 1 then {runs_on: $hints[0]} else {} end)
+                  + (if length > 1 then {aliases: (.[1:] | map("\(.value.category).\(.value.name)"))} else {} end))}
+           end)
   ) + map(select(.value.is_image == true))
 | sort_by(.key)
 | map(.value)
