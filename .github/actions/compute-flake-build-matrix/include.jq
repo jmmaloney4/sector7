@@ -27,3 +27,16 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
                     else error("\(.attr): missing store_path") end)}
       + (if .is_image then {is_image: .is_image} else {} end)
       + (if .runs_on != null then {runs_on: .runs_on} else {} end))
+# One job per out path (zeus#7194). Two attrs can name the same derivation (zeus's
+# checks.docs-site is packages.docs-html); each became its own job, the two raced on
+# the host daemon's build lock, then pushed the same large path to attic at once
+# (zeus run 49004248262: upload-path connection timeouts, a 46 min hang). Keep one
+# entry per store_path, preferring `checks` and then the lowest flake_attr, in input
+# order. Images are exempt: each is its own push target.
+| to_entries
+| (map(select(.value.is_image != true))
+   | group_by(.value.store_path)
+   | map(sort_by([(if .value.category == "checks" then 0 else 1 end), .value.flake_attr]) | .[0].key)
+  ) as $keep
+| map(select(.value.is_image == true or (.key as $k | $keep | any(. == $k))))
+| map(.value)

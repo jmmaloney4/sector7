@@ -57,4 +57,14 @@ out="$(bash "$here/split-matrix.sh" <<<"$(BUILD_FIRST='packages.a' bash "$here/m
 out="$(bash "$here/split-matrix.sh" <<<"$hinted")"
 [ "$(sed -n 's/^build_matrix_include=//p' <<<"$out" | jq -r '.[0].runs_on')" = '["heavy"]' ] || fail "split drops runs_on (build)"
 
+# Two attrs with one out path build once (zeus#7194): `checks` wins over `packages`,
+# input order is kept, and distinct paths and images are untouched.
+dup_pkg="$(jq -c '. + {attr:"packages.d", name:"d", flake_attr:".#packages.x.d", store_path:"/nix/store/ddd-d"}' <<<"$base")"
+dup_chk="$(jq -c '. + {attr:"checks.d", category:"checks", name:"d", flake_attr:".#checks.x.d", store_path:"/nix/store/ddd-d"}' <<<"$base")"
+got="$(inc <<<"[$base,$dup_pkg,$dup_chk]" | jq -c 'map(.flake_attr)')"
+[ "$got" = '[".#packages.x.a",".#checks.x.d"]' ] || fail "duplicate store_path not collapsed to the check: $got"
+img_dup="$(jq -c '. + {is_image:true, cached:true, flake_attr:".#packages.x.img"}' <<<"$base")"
+got="$(inc <<<"[$base,$img_dup]" | jq -c 'map(.flake_attr)')"
+[ "$got" = '[".#packages.x.a",".#packages.x.img"]' ] || fail "image sharing a store_path was dropped: $got"
+
 echo "ok"
