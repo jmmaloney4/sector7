@@ -36,7 +36,7 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
 | to_entries
 | (map(select(.value.is_image != true))
    | group_by(.value.store_path)
-   | map(sort_by([(if .value.category == "checks" then 0 else 1 end), .value.flake_attr]) | .[0].key)
-  ) as $keep
-| map(select(.value.is_image == true or (.key as $k | $keep | any(. == $k))))
+   | map(sort_by([(if .value.category == "checks" then 0 else 1 end), .value.flake_attr]) | .[0])
+  ) + map(select(.value.is_image == true))
+| sort_by(.key)
 | map(.value)
