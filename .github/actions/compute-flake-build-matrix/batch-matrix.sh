@@ -46,18 +46,22 @@ done <<<"${SOLO:-}"
 
 # One flag per entry: 1 when it may go into a batch.
 flags=()
-while IFS=$'\t' read -r key fixed; do
+# keys: "<category>.<name>" plus include.jq's `aliases` (twins sharing the out path).
+while IFS=$'\t' read -r keys fixed; do
   ok=1
   [ "$fixed" = true ] && ok=0
   for p in "${patterns[@]}"; do
-    # shellcheck disable=SC2053 # unquoted on purpose: the pattern is a glob
-    if [[ $key == $p ]]; then
-      ok=0
-      break
-    fi
+    read -r -a karr <<<"$keys"
+    for key in "${karr[@]}"; do
+      # shellcheck disable=SC2053 # unquoted on purpose: the pattern is a glob
+      if [[ $key == $p ]]; then
+        ok=0
+        break 2
+      fi
+    done
   done
   flags+=("$ok")
-done < <(jq -r '.[] | ["\(.category).\(.name)", ((.is_image == true) or (.first == true) or (.runs_on != null)) | tostring] | @tsv' <<<"$matrix")
+done < <(jq -r '.[] | [(["\(.category).\(.name)"] + (.aliases // []) | join(" ")), ((.is_image == true) or (.first == true) or (.runs_on != null)) | tostring] | @tsv' <<<"$matrix")
 
 flags_json="$(printf '%s\n' "${flags[@]}" | jq -s -c .)"
 jq -c --argjson flags "$flags_json" --argjson size "$size" '
