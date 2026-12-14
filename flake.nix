@@ -347,7 +347,7 @@
         # nothing in either mode (room-of-requirement/seven#1068).
         checks.gha-pulumi-node-modules =
           pkgs.runCommand "gha-pulumi-node-modules" {
-            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep];
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gawk pkgs.gnugrep];
             SETUP_ACTION = "${./.github/actions/pulumi-setup-v2}";
             PULUMI_WORKFLOW = "${./.github/workflows/pulumi.yml}";
           } ''
