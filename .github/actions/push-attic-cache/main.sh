@@ -18,6 +18,11 @@
 #   time on that host. A second job waits for the lock, then attic finds the
 #   path present and skips it: concurrent uploads of one NAR are each chunked
 #   and compressed in full by atticd, which is what saturated it (zeus#7196).
+#   Scope: the lock is per requested output, between invocations of this
+#   action. A closure path shared by two different outputs can still upload
+#   twice, and the host's own pusher (seven ADR 059 Amendment 3, which
+#   uploads everything the host daemon builds) does not take the lock yet
+#   (room-of-requirement/seven#1292).
 set -euo pipefail
 
 flake_attr="${INPUT_FLAKE_ATTR}"
@@ -142,8 +147,10 @@ push_path() {
     # Cap upload jobs at 1. attic defaults to 5 parallel uploads and atticd has
     # no server-side concurrency limit, which OOMs the cache (room-of-requirement/seven#81).
     timeout --kill-after=10 "$remaining" "$attic_bin" push -j 1 "$server_name:$attic_cache_name" "$path" || rc=$?
-    # timeout(1): 124 when it sent TERM, 137 when it had to KILL.
-    [ "$rc" -eq 137 ] && rc=124
+    # timeout(1): 124 when it sent TERM, 137 when it had to KILL. A 137 before
+    # the deadline is the client killed by something else (an OOM kill,
+    # room-of-requirement/seven#378): a failure, which gets the retry.
+    if [ "$rc" -eq 137 ] && [ "$SECONDS" -ge "$deadline" ]; then rc=124; fi
   fi
   if [ -n "$lock_fd" ]; then exec {lock_fd}>&-; fi
   return "$rc"

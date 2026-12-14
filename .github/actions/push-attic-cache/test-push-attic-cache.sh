@@ -34,6 +34,7 @@ echo "$*" >>"$STUB_LOG"
 n=$(($(cat "$STUB_COUNT" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$STUB_COUNT"
 sleep "${STUB_SLEEP:-0}"
+if [ -n "${STUB_KILL_ONCE:-}" ] && [ "$n" -eq 1 ]; then exit 137; fi
 if [ "$n" -le "${STUB_FAILS:-0}" ]; then exit 1; fi
 exit 0
 EOF
@@ -99,6 +100,12 @@ run STUB_FAILS=9 ATTIC_PUSH_RETRY_DELAY=100 INPUT_DEADLINE_SECONDS=50
 [ "$(outcome)" = timed-out ] || fail "a failure with no time to retry should be timed-out, got '$(outcome)': $(cat "$work/out")"
 [ "$(grep -c '^push' "$work/log")" = 1 ] || fail "no retry should mean one push call: $(cat "$work/log")"
 
+# A client killed (137) well before the deadline, as an OOM kill does, is a
+# failure that gets its retry, not a timeout.
+run STUB_KILL_ONCE=1
+[ "$(outcome)" = pushed ] || fail "a 137 before the deadline should be retried and pushed, got '$(outcome)': $(cat "$work/out")"
+grep -q 'failed (rc 137); retrying once' "$work/out" || fail "a 137 before the deadline should be retried: $(cat "$work/out")"
+
 # A stalled upload is stopped at the deadline: warns, stays green, and the
 # outputs after it are counted as not pushed.
 start=$SECONDS
@@ -122,10 +129,11 @@ wait "$holder"
 grep -q 'Another job on this host is pushing aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-one' "$work/out" || fail "the wait should be logged: $(cat "$work/out")"
 if grep -q "$p1" "$work/log" 2>/dev/null; then fail "p1 must not be uploaded while another job holds its lock"; fi
 
-# Another job releases p1's lock in time: this job waits, then pushes.
-flock "$lock1" sleep 1 &
+# Another job releases p1's lock in time: this job waits, then pushes. The
+# holder keeps it 3 s, so main.sh reaches the lock while it is still held.
+flock "$lock1" sleep 3 &
 holder=$!
-sleep 0.3
+sleep 0.5
 run
 wait "$holder"
 [ "$(outcome)" = pushed ] || fail "after the lock is released the push should complete, got '$(outcome)': $(cat "$work/out")"
