@@ -39,7 +39,7 @@ run() { # NODE_MODULES NODEJS_PACKAGE_MANAGER -> exit code; output in $tmp/out
   : >"$tmp/nix.log"
   set +e
   if [[ $1 == - ]]; then
-    PATH="$tmp/bin:$PATH" NODEJS_PACKAGE_MANAGER="$2" bash "$script" >"$tmp/out" 2>&1
+    PATH="$tmp/bin:$PATH" NODEJS_PACKAGE_MANAGER="$2" env -u NODE_MODULES bash "$script" >"$tmp/out" 2>&1
   else
     PATH="$tmp/bin:$PATH" NODE_MODULES="$1" NODEJS_PACKAGE_MANAGER="$2" bash "$script" >"$tmp/out" 2>&1
   fi
