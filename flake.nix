@@ -342,6 +342,19 @@
         # preview_only default-true: both pulumi up steps must keep the
         # !inputs.preview_only guard, and concurrency must not key off
         # github.event_name == workflow_call (never true in a called workflow).
+        # node_modules: pnpm installs as before; nix links the caller's tree
+        # and fails (never installs) when it cannot (room-of-requirement/seven#1068).
+        checks.gha-pulumi-node-modules =
+          pkgs.runCommand "gha-pulumi-node-modules" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep];
+            SETUP_ACTION = "${./.github/actions/pulumi-setup-v2}";
+          } ''
+            set -euo pipefail
+            bash -n "$SETUP_ACTION/node-modules.sh"
+            bash "$SETUP_ACTION/test-node-modules.sh"
+            touch $out
+          '';
+
         checks.gha-pulumi-preview-only =
           pkgs.runCommand "gha-pulumi-preview-only" {
             nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gawk pkgs.gnugrep];
