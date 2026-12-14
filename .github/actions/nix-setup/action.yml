@@ -19,7 +19,7 @@ inputs:
     required: false
     default: ''
   attic-endpoint:
-    description: Optional Attic server endpoint (root URL). When set together with attic-cache-name and attic-token, starts `attic watch-store` to push built store paths to the cache incrementally for the rest of the job.
+    description: Optional Attic server endpoint (root URL). When set together with attic-cache-name and attic-token, starts `attic watch-store` to push built store paths to the cache incrementally for the rest of the job, unless the runner uses a host Nix daemon (the host then pushes what its daemon builds).
     required: false
     default: ''
   attic-cache-name:
@@ -144,13 +144,28 @@ runs:
     # (seven#378: the unpatched client OOM-kills runners).
     # Treat unset/empty backend as attic so an explicit empty expression cannot
     # skip watch-store for existing callers (script default is also attic).
-    - if: ${{ (inputs.cache-push-backend == 'attic' || inputs.cache-push-backend == 'both' || inputs.cache-push-backend == '') && inputs.attic-endpoint != '' && inputs.attic-cache-name != '' && inputs.attic-token != '' }}
+    #
+    # Not on a host Nix daemon (zeus#7196). watch-store pushes every path whose
+    # `.lock` disappears from /nix/store (attic client/src/command/watch_store.rs),
+    # and that store is the host's, shared by every runner pod on the node: each
+    # job's watcher pushed every job's outputs, so one new large path was
+    # uploaded by every runner at once, and atticd chunks and compresses each
+    # concurrent upload of a NAR in full. On such a host the daemon's
+    # post-build-hook spools every path it builds and one pusher uploads it
+    # (room-of-requirement/seven ADR 059 Amendments 3 and 5), which also covers
+    # both payoffs above: it survives a cancelled job, and it pushes the detect
+    # job's closure. push-attic-cache still pushes the job's own outputs.
+    - if: ${{ steps.host-daemon.outputs.present != 'true' && (inputs.cache-push-backend == 'attic' || inputs.cache-push-backend == 'both' || inputs.cache-push-backend == '') && inputs.attic-endpoint != '' && inputs.attic-cache-name != '' && inputs.attic-token != '' }}
       shell: bash
       env:
         INPUT_ATTIC_ENDPOINT: ${{ inputs.attic-endpoint }}
         INPUT_ATTIC_CACHE: ${{ inputs.attic-cache-name }}
         INPUT_ATTIC_TOKEN: ${{ inputs.attic-token }}
       run: bash "${{ github.action_path }}/start-attic-watch-store.sh"
+    - if: ${{ steps.host-daemon.outputs.present == 'true' && (inputs.cache-push-backend == 'attic' || inputs.cache-push-backend == 'both' || inputs.cache-push-backend == '') && inputs.attic-endpoint != '' && inputs.attic-cache-name != '' && inputs.attic-token != '' }}
+      shell: bash
+      run: |
+        echo "Host Nix daemon: no per-job attic watch-store; the host pushes what its daemon builds (zeus#7196)."
     # Opt-in niks3 incremental push. Independent of extra-substituters:
     # niks3-test is a push target only until stock Nix substitution works.
     - if: ${{ (inputs.cache-push-backend == 'niks3' || inputs.cache-push-backend == 'both') && inputs.niks3-endpoint != '' && (inputs.niks3-auth-token-path != '' || inputs.niks3-auth-token != '') }}

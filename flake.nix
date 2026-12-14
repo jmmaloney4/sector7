@@ -262,10 +262,11 @@
         });
 
         # attic client resolution (patched build) and watch-store memory cap + restart
-        # (room-of-requirement/seven#378).
+        # (room-of-requirement/seven#378); push-attic-cache's deadline, typed outcome
+        # and per-path host lock (cavinsresearch/zeus#7196).
         checks.gha-attic-watch-store =
           pkgs.runCommand "gha-attic-watch-store" {
-            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git];
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git pkgs.util-linux];
             ATTIC_ACTIONS_ROOT = "${./.github/actions}";
           } ''
             set -euo pipefail
@@ -276,6 +277,7 @@
             bash -n "$ATTIC_ACTIONS_ROOT/push-attic-cache/main.sh"
             bash "$setup/test-supervise-attic-watch-store.sh"
             bash "$setup/test-resolve-attic-client.sh"
+            bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-push-attic-cache.sh"
             touch $out
           '';
 
