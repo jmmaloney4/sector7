@@ -187,7 +187,11 @@ for i in "${!paths[@]}"; do
 done
 
 if [ "${#timed_out[@]}" -gt 0 ]; then
-  echo "::warning title=Attic push timed out::${#timed_out[@]} of ${#paths[@]} output(s) of ${attrs[*]} were not pushed to $attic_cache_name within ${deadline_seconds}s (first: ${timed_out[0]##*/}); the cache is not warmed for them. The build step's result stands (zeus#7196)."
+  failed_note=""
+  if [ "${#failed[@]}" -gt 0 ]; then
+    failed_note=" Before that, ${#failed[@]} output(s) failed twice (first: ${failed[0]##*/})."
+  fi
+  echo "::warning title=Attic push timed out::${#timed_out[@]} of ${#paths[@]} output(s) of ${attrs[*]} were not pushed to $attic_cache_name within ${deadline_seconds}s (first: ${timed_out[0]##*/}); the cache is not warmed for them.${failed_note} The build step's result stands (zeus#7196)."
   set_outcome timed-out
 elif [ "${#failed[@]}" -gt 0 ]; then
   echo "::warning title=Attic push failed::${#failed[@]} of ${#paths[@]} output(s) of ${attrs[*]} failed to push to $attic_cache_name twice (first: ${failed[0]##*/}); the cache is not warmed for them. The build step's result stands (zeus#6712)."

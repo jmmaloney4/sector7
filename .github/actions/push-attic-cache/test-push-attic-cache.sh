@@ -33,7 +33,7 @@ echo "$*" >>"$STUB_LOG"
 [ "$1" = push ] || exit 0
 n=$(($(cat "$STUB_COUNT" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$STUB_COUNT"
-sleep "${STUB_SLEEP:-0}"
+if [ "$n" -ge "${STUB_SLEEP_FROM:-1}" ]; then sleep "${STUB_SLEEP:-0}"; fi
 if [ -n "${STUB_KILL_ONCE:-}" ] && [ "$n" -eq 1 ]; then exit 137; fi
 if [ "$n" -le "${STUB_FAILS:-0}" ]; then exit 1; fi
 exit 0
@@ -121,6 +121,12 @@ took=$((SECONDS - start))
 [ "$(outcome)" = timed-out ] || fail "a stalled push should be timed-out, got '$(outcome)': $(cat "$work/out")"
 [ "$took" -lt 15 ] || fail "the deadline should stop the push within ~2 s (+10 s kill), took ${took}s"
 grep -q '::warning title=Attic push timed out::2 of 2' "$work/out" || fail "timeout warning should count both outputs: $(cat "$work/out")"
+
+# p1 fails twice, then p2 stalls past the deadline: the timed-out warning
+# also names the earlier failure.
+run STUB_FAILS=2 STUB_SLEEP_FROM=3 STUB_SLEEP=30 INPUT_DEADLINE_SECONDS=3
+[ "$(outcome)" = timed-out ] || fail "fail-then-stall should be timed-out, got '$(outcome)': $(cat "$work/out")"
+grep -q 'Before that, 1 output(s) failed twice (first: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-one)' "$work/out" || fail "the timed-out warning should name the earlier failure: $(cat "$work/out")"
 
 # Another job holds p1's lock past the deadline: this job waits, then times
 # out without uploading p1.
