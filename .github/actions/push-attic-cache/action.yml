@@ -17,14 +17,24 @@ inputs:
     description: Local Attic server alias used for attic login
     required: false
     default: ci
+  deadline-seconds:
+    description: Seconds the push may take after the outputs are realized, including waits for another job on the same host pushing the same path. On expiry the push stops, warns `Attic push timed out` and leaves the job green (zeus#7196).
+    required: false
+    default: '1200'
+outputs:
+  outcome:
+    description: "`pushed`, `timed-out`, `failed` (an output failed twice) or `skipped` (no token or no outputs). Push failures never fail the step; a realize failure does."
+    value: ${{ steps.push.outputs.outcome }}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: push
+      shell: bash
       env:
         INPUT_FLAKE_ATTR: ${{ inputs.flake-attr }}
         INPUT_ATTIC_ENDPOINT: ${{ inputs.attic-endpoint }}
         INPUT_ATTIC_CACHE_NAME: ${{ inputs.attic-cache-name }}
         INPUT_ATTIC_TOKEN: ${{ inputs.attic-token }}
         INPUT_SERVER_NAME: ${{ inputs.server-name }}
+        INPUT_DEADLINE_SECONDS: ${{ inputs.deadline-seconds }}
       run: bash "${{ github.action_path }}/main.sh"
