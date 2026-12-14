@@ -374,7 +374,12 @@ jobs:
   - `"npm"`: Use npm
   - `"none"`: Skip dependency installation (for non-Node.js Pulumi projects)
 
-**Caller flake contract:** The workflow requires a `ci-pulumi` dev shell in the caller repository. That shell must provide `pulumi`, `jq`, and the selected Node.js package manager (`pnpm` or `npm`). When `nodejs_package_manager` is `"none"`, no Node.js package manager is required.
+**Optional `node_modules`** (default `"pnpm"`): where each job's `node_modules` comes from.
+
+- `"pnpm"`: install with `nodejs_package_manager` on every job (`pnpm install --frozen-lockfile` or `npm ci`), as before.
+- `"nix"`: run `ci-node-modules-link` from the caller's `.#ci-pulumi`. It links the caller's Nix-built `node_modules` tree (read-only store paths) into the checkout instead of installing, which avoids ~0.45 GB of runner disk writes per zeus job (room-of-requirement/seven#1068). It requires `nodejs_package_manager: pnpm`. The job **fails**, and never falls back to an install, if the shell lacks the command or the command refuses (for example, its lockfile differs from the one the tree was built from).
+
+**Caller flake contract:** The workflow requires a `ci-pulumi` dev shell in the caller repository. That shell must provide `pulumi`, `jq`, and the selected Node.js package manager (`pnpm` or `npm`); with `node_modules: nix`, it must also provide `ci-node-modules-link`. When `nodejs_package_manager` is `"none"`, no Node.js package manager is required.
 
 **Note**: Ensure each Pulumi stack defines `gcp:project` in its stack configuration to specify the target GCP project.
 

@@ -49,6 +49,12 @@ on:
         description: 'Node.js package manager: "pnpm", "npm", or "none"'
         required: true
         type: string
+      node_modules:
+        description: >-
+          Where a job's node_modules comes from. "pnpm" (the default) installs with nodejs_package_manager on every job. "nix" links the caller's Nix-built tree by running `ci-node-modules-link` from .#ci-pulumi, with no install and no download (room-of-requirement/seven#1068); it needs nodejs_package_manager pnpm, and fails the job, never falling back to an install, if the shell has no such command or the command refuses.
+        required: false
+        default: pnpm
+        type: string
       binary-cache-url:
         description: 'Optional full binary cache URL to add as a substituter (e.g. https://cache.example.com/cache)'
         required: false
@@ -270,13 +276,12 @@ jobs:
             echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}"
             echo "always-auth=true"
           } >> ~/.npmrc
-      - name: Install pnpm dependencies
-        if: ${{ inputs.nodejs_package_manager == 'pnpm' }}
-        run: nix develop .#ci-pulumi --command pnpm install --frozen-lockfile
-        shell: bash
-      - name: Install npm dependencies
-        if: ${{ inputs.nodejs_package_manager == 'npm' }}
-        run: nix develop .#ci-pulumi --command npm ci
+      - name: Node.js dependencies
+        if: ${{ inputs.nodejs_package_manager != 'none' }}
+        env:
+          NODE_MODULES: ${{ inputs.node_modules }}
+          NODEJS_PACKAGE_MANAGER: ${{ inputs.nodejs_package_manager }}
+        run: bash ./.sector7/.github/actions/pulumi-setup-v2/node-modules.sh
         shell: bash
       - name: derive artifact-safe name
         id: names
