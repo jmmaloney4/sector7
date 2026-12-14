@@ -32,9 +32,10 @@ set_outcome() {
   echo "outcome=$1" >>"${GITHUB_OUTPUT:-/dev/null}"
 }
 
+# Leading zeros are refused too: bash arithmetic would read them as octal.
 case "$deadline_seconds" in
-'' | *[!0-9]* | 0)
-  echo "::error title=Invalid deadline-seconds::push-attic-cache deadline-seconds must be a positive integer (got '${deadline_seconds}')."
+'' | *[!0-9]* | 0*)
+  echo "::error title=Invalid deadline-seconds::push-attic-cache deadline-seconds must be a positive integer without leading zeros (got '${deadline_seconds}')."
   exit 1
   ;;
 esac
@@ -154,13 +155,20 @@ for i in "${!paths[@]}"; do
   path="${paths[$i]}"
   rc=0
   push_path "$path" || rc=$?
-  if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ $((deadline - SECONDS)) -gt "$retry_delay" ]; then
-    # A cache write is not the check: retry the upload once, then warn and
-    # leave the job's result to the build step (zeus#6712).
-    echo "Attic push of ${path##*/} failed (rc $rc); retrying once in ${retry_delay}s."
-    sleep "$retry_delay"
-    rc=0
-    push_path "$path" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
+    if [ $((deadline - SECONDS)) -le "$retry_delay" ]; then
+      # No time left for the retry: the deadline, not a second failure, is
+      # what leaves this output unpushed, so `failed` always means twice.
+      echo "Attic push of ${path##*/} failed (rc $rc) with no time left to retry."
+      rc=124
+    else
+      # A cache write is not the check: retry the upload once, then warn and
+      # leave the job's result to the build step (zeus#6712).
+      echo "Attic push of ${path##*/} failed (rc $rc); retrying once in ${retry_delay}s."
+      sleep "$retry_delay"
+      rc=0
+      push_path "$path" || rc=$?
+    fi
   fi
   if [ "$rc" -eq 124 ]; then
     # Out of time: this output and every one after it stay unpushed.

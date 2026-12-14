@@ -67,6 +67,10 @@ run INPUT_DEADLINE_SECONDS=soon
 grep -q 'Invalid deadline-seconds' "$work/out" || fail "invalid deadline should say so: $(cat "$work/out")"
 [ ! -e "$work/log" ] || fail "invalid deadline should not call attic"
 
+# A leading zero is refused (bash arithmetic would read 08 as bad octal).
+run INPUT_DEADLINE_SECONDS=08
+[ "$rc" = 1 ] || fail "a leading-zero deadline should exit 1, got $rc"
+
 # Happy path: each output pushed once, -j 1, under its own lock file.
 run
 [ "$rc" = 0 ] || fail "push should exit 0, got $rc: $(cat "$work/out")"
@@ -87,6 +91,13 @@ run STUB_FAILS=2
 [ "$(outcome)" = failed ] || fail "two failures should be failed, got '$(outcome)'"
 grep -q '::warning title=Attic push failed::1 of 2' "$work/out" || fail "failure warning missing: $(cat "$work/out")"
 grep -qx "push -j 1 ci:cache $p2" "$work/log" || fail "a failed output must not stop the next: $(cat "$work/log")"
+
+# A failure with no time left to retry is the deadline's doing, not a
+# second failure: timed-out, and attic is called once.
+run STUB_FAILS=9 ATTIC_PUSH_RETRY_DELAY=100 INPUT_DEADLINE_SECONDS=50
+[ "$rc" = 0 ] || fail "an unretried failure must not fail the step, got $rc"
+[ "$(outcome)" = timed-out ] || fail "a failure with no time to retry should be timed-out, got '$(outcome)': $(cat "$work/out")"
+[ "$(grep -c '^push' "$work/log")" = 1 ] || fail "no retry should mean one push call: $(cat "$work/log")"
 
 # A stalled upload is stopped at the deadline: warns, stays green, and the
 # outputs after it are counted as not pushed.
