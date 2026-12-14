@@ -57,7 +57,10 @@ grep -q 'ci-node-modules-link missing' "$tmp/out" || fail "default mode is not n
 # passes the workflow in PULUMI_WORKFLOW (its sandbox copies only this dir).
 wf="${PULUMI_WORKFLOW:-$here/../../workflows/pulumi.yml}"
 [[ -f $wf ]] || fail "pulumi.yml not found at $wf (set PULUMI_WORKFLOW)"
-grep -A4 '^      node_modules:$' "$wf" | grep -qx '        default: nix' || fail "pulumi.yml's node_modules default is not nix"
+# Slice exactly the node_modules input block (up to the next input key), so
+# re-wrapping its description cannot move `default:` out of view.
+awk '/^      node_modules:$/ { on = 1; next } on && /^      [^ ]/ { exit } on' "$wf" |
+  grep -qx '        default: nix' || fail "pulumi.yml's node_modules default is not nix"
 
 # 1. pnpm (the opt-out): the same install as before this script existed.
 run pnpm pnpm || fail "pnpm/pnpm exited non-zero: $(cat "$tmp/out")"
