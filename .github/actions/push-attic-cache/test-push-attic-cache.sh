@@ -62,6 +62,12 @@ run INPUT_ATTIC_TOKEN=
 [ "$rc" = 0 ] || fail "no token should exit 0, got $rc: $(cat "$work/out")"
 [ "$(outcome)" = skipped ] || fail "no token should be skipped, got '$(outcome)'"
 
+# No outputs: skipped before the client is resolved or logs in.
+run INPUT_FLAKE_ATTR=
+[ "$rc" = 0 ] || fail "no outputs should exit 0, got $rc"
+[ "$(outcome)" = skipped ] || fail "no outputs should be skipped, got '$(outcome)'"
+[ ! -e "$work/log" ] || fail "no outputs should not call attic: $(cat "$work/log")"
+
 # A deadline that is not a positive integer is refused, before any push.
 run INPUT_DEADLINE_SECONDS=soon
 [ "$rc" = 1 ] || fail "invalid deadline should exit 1, got $rc"

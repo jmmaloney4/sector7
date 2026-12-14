@@ -81,14 +81,6 @@ if [ -d "$HOME/.config/nix" ]; then
   cp -R "$HOME/.config/nix" "$XDG_CONFIG_HOME/"
 fi
 
-# The patched client (bounded NAR channel, room-of-requirement/seven#378): stock
-# attic buffers a whole large path in memory when the upload lags, and this push
-# can carry a multi-GiB seed. resolve-attic-client.sh fails rather than fall back,
-# unless ATTIC_CLIENT_ALLOW_STOCK=1. ATTIC_PUSH_BIN overrides (tests).
-attic_bin="${ATTIC_PUSH_BIN:-$(bash "$(dirname "${BASH_SOURCE[0]}")/../nix-setup/resolve-attic-client.sh")}"
-
-"$attic_bin" login "$server_name" "$attic_endpoint" "$attic_token"
-
 # One attribute, or several separated by whitespace (a batch entry's successes):
 # one `nix build` realizes them all from a single evaluation.
 read -r -d '' -a attrs <<<"$flake_attr" || true
@@ -97,6 +89,14 @@ if [ "${#attrs[@]}" -eq 0 ]; then
   set_outcome skipped
   exit 0
 fi
+
+# The patched client (bounded NAR channel, room-of-requirement/seven#378): stock
+# attic buffers a whole large path in memory when the upload lags, and this push
+# can carry a multi-GiB seed. resolve-attic-client.sh fails rather than fall back,
+# unless ATTIC_CLIENT_ALLOW_STOCK=1. ATTIC_PUSH_BIN overrides (tests).
+attic_bin="${ATTIC_PUSH_BIN:-$(bash "$(dirname "${BASH_SOURCE[0]}")/../nix-setup/resolve-attic-client.sh")}"
+
+"$attic_bin" login "$server_name" "$attic_endpoint" "$attic_token"
 
 echo "Realizing flake output(s) for Attic push: ${attrs[*]}"
 # zeus#6712: on a warm-store runner, root the outputs where the host daemon can
