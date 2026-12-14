@@ -51,9 +51,9 @@ on:
         type: string
       node_modules:
         description: >-
-          Where a job's node_modules comes from. "pnpm" (the default) installs with nodejs_package_manager on every job. "nix" links the caller's Nix-built tree by running `ci-node-modules-link` from .#ci-pulumi, with no install and no download (room-of-requirement/seven#1068); it needs nodejs_package_manager pnpm, and fails the job, never falling back to an install, if the shell has no such command or the command refuses.
+          Where a job's node_modules comes from. "nix" (the default) links the caller's Nix-built tree by running `ci-node-modules-link` from .#ci-pulumi (jackpkgs.nodejs.ciNodeModulesLink), with no install and no download (room-of-requirement/seven#1068); it needs nodejs_package_manager pnpm, and fails the job, never falling back to an install, if the shell has no such command or the command refuses. "pnpm" installs with nodejs_package_manager on every job (the opt-out, and the only mode for npm). With nodejs_package_manager none, neither mode does anything.
         required: false
-        default: pnpm
+        default: nix
         type: string
       binary-cache-url:
         description: 'Optional full binary cache URL to add as a substituter (e.g. https://cache.example.com/cache)'
