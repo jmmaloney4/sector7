@@ -23,7 +23,13 @@ export interface LiteLLMModelDeployment {
 	providerModel: string;
 	apiBase?: pulumi.Input<string>;
 	mode?: LiteLLMModelMode;
-	baseModel?: string;
+	/**
+	 * LiteLLM `model_info.base_model`, which defaults to `providerModel`.
+	 * Pass `null` to emit none. LiteLLM v1.110.0 drops a provider-reported
+	 * `usage.cost` on streamed responses when `base_model` is set (seven#1373),
+	 * so a deployment that should book what its provider bills must opt out.
+	 */
+	baseModel?: string | null;
 	accessGroups?: string[];
 	teamId?: string;
 	teamAlias?: string;

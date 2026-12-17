@@ -326,6 +326,59 @@ describe("generateLiteLLMConfig", () => {
 		).toThrow(/Conflicting fallbacks for public model 'cheap'.*\(none\)/s);
 	});
 
+	it("omits model_info.base_model only when a deployment passes baseModel: null", () => {
+		const { configYaml } = generateLiteLLMConfig({
+			providers: { nous: { envVar: "NOUS_KEY" } },
+			deployments: [
+				{ id: "default", provider: "nous", providerModel: "openrouter/a/b" },
+				{
+					id: "explicit",
+					provider: "nous",
+					providerModel: "openrouter/a/b",
+					baseModel: "openrouter/a/c",
+				},
+				{
+					id: "opted-out",
+					provider: "nous",
+					providerModel: "openrouter/a/b",
+					baseModel: null,
+				},
+				{
+					id: "opted-out-extra",
+					provider: "nous",
+					providerModel: "openrouter/a/b",
+					baseModel: null,
+					extraModelInfo: { base_model: "from-deployment-extra" },
+				},
+			],
+			modelGroups: [
+				{
+					name: "g",
+					deploymentIds: [
+						"default",
+						"explicit",
+						"opted-out",
+						"opted-out-extra",
+					],
+					extraModelInfo: { base_model: "from-group-extra" },
+				},
+			],
+		});
+		const byId = Object.fromEntries(
+			(
+				parse(configYaml).model_list as Array<{
+					model_info: Record<string, unknown>;
+				}>
+			).map((m) => [m.model_info.id as string, m.model_info]),
+		);
+		// A default or explicit baseModel still overrides merged extraModelInfo.
+		expect(byId.default.base_model).toBe("openrouter/a/b");
+		expect(byId.explicit.base_model).toBe("openrouter/a/c");
+		// null is authoritative over group and deployment extraModelInfo.
+		expect("base_model" in byId["opted-out"]).toBe(false);
+		expect("base_model" in byId["opted-out-extra"]).toBe(false);
+	});
+
 	it("rejects missing deployment references and multi-replica without redis", () => {
 		expect(() =>
 			generateLiteLLMConfig({
