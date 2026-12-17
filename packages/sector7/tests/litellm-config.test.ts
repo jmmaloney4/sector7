@@ -326,6 +326,40 @@ describe("generateLiteLLMConfig", () => {
 		).toThrow(/Conflicting fallbacks for public model 'cheap'.*\(none\)/s);
 	});
 
+	it("omits model_info.base_model only when a deployment passes baseModel: null", () => {
+		const { configYaml } = generateLiteLLMConfig({
+			providers: { nous: { envVar: "NOUS_KEY" } },
+			deployments: [
+				{ id: "default", provider: "nous", providerModel: "openrouter/a/b" },
+				{
+					id: "explicit",
+					provider: "nous",
+					providerModel: "openrouter/a/b",
+					baseModel: "openrouter/a/c",
+				},
+				{
+					id: "opted-out",
+					provider: "nous",
+					providerModel: "openrouter/a/b",
+					baseModel: null,
+				},
+			],
+			modelGroups: [
+				{ name: "g", deploymentIds: ["default", "explicit", "opted-out"] },
+			],
+		});
+		const byId = Object.fromEntries(
+			(
+				parse(configYaml).model_list as Array<{
+					model_info: Record<string, unknown>;
+				}>
+			).map((m) => [m.model_info.id as string, m.model_info]),
+		);
+		expect(byId.default.base_model).toBe("openrouter/a/b");
+		expect(byId.explicit.base_model).toBe("openrouter/a/c");
+		expect("base_model" in byId["opted-out"]).toBe(false);
+	});
+
 	it("rejects missing deployment references and multi-replica without redis", () => {
 		expect(() =>
 			generateLiteLLMConfig({

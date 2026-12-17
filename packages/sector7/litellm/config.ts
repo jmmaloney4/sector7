@@ -328,10 +328,13 @@ export function generateLiteLLMConfig(args: {
 					id: deployment.id,
 				},
 			);
+			// `null` is the explicit opt-out; `undefined` keeps the default.
 			addIfDefined(
 				modelInfo,
 				"base_model",
-				deployment.baseModel ?? deployment.providerModel,
+				deployment.baseModel === null
+					? undefined
+					: (deployment.baseModel ?? deployment.providerModel),
 			);
 			addIfDefined(
 				modelInfo,
