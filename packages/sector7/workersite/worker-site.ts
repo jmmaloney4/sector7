@@ -200,6 +200,24 @@ export interface WorkerSiteArgs {
 	domains: pulumi.Input<string>[];
 
 	/**
+	 * Whether each custom domain serves the Worker.
+	 *
+	 * The value is stated on every domain rather than left to the provider.
+	 * Under `@pulumi/cloudflare` 6.24+ a domain that leaves it unset shows an
+	 * update on every preview, and no apply clears it.
+	 * @default true
+	 */
+	customDomainEnabled?: pulumi.Input<boolean>;
+
+	/**
+	 * Whether the Worker's preview URLs answer on each custom domain.
+	 *
+	 * Stated for the same reason as `customDomainEnabled`.
+	 * @default false
+	 */
+	customDomainPreviewsEnabled?: pulumi.Input<boolean>;
+
+	/**
 	 * R2 bucket configuration (R2 serving mode).
 	 *
 	 * Exactly one of `r2Bucket` or `staticAssets` must be provided. Prefer
@@ -668,6 +686,13 @@ export class WorkerSite extends pulumi.ComponentResource {
 		// 4. Create WorkersCustomDomain for each domain
 		//    WorkersCustomDomain automatically manages DNS records; no explicit
 		//    cloudflare.Record resources are needed (see issue #113).
+		//
+		//    `enabled` and `previewsEnabled` are stated, never left unset. Under
+		//    @pulumi/cloudflare 6.24+ an unset value diffs on every preview and no
+		//    apply clears it. Stating them replaces each existing domain once, and
+		//    that replace must be delete-first: a custom domain's id is
+		//    deterministic per hostname, so a create-before-delete replace
+		//    creates the domain and then deletes it (#552).
 		this.workerDomains = [];
 
 		for (let i = 0; i < args.domains.length; i++) {
@@ -681,8 +706,14 @@ export class WorkerSite extends pulumi.ComponentResource {
 					service: this.worker.scriptName,
 					zoneId: args.zoneId,
 					environment: "production",
+					enabled: args.customDomainEnabled ?? true,
+					previewsEnabled: args.customDomainPreviewsEnabled ?? false,
 				},
-				resourceOpts,
+				{
+					...resourceOpts,
+					deleteBeforeReplace: true,
+					ignoreChanges: ["certId"],
+				},
 			);
 			this.workerDomains.push(workerDomain);
 		}

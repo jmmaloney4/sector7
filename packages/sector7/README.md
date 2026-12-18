@@ -78,6 +78,25 @@ upgrade cost. `storePath` does not change when the derivation does not
 that depend on it do not replace. Dynamic-`repoRoot` consumers do not
 see an extra trigger token.
 
+### WorkerSite
+
+`WorkerSite` (`@jmmaloney4/sector7/workersite`) hosts a static site on a
+Cloudflare Worker and binds each entry of `domains` with a
+`WorkersCustomDomain`. The component states `enabled` and `previewsEnabled`
+on every custom domain (`customDomainEnabled` defaults to `true`,
+`customDomainPreviewsEnabled` to `false`). It used to leave them unset, and
+under `@pulumi/cloudflare` 6.24 and later that showed an update on every
+preview which no apply cleared.
+
+**Upgrade:** the first `pulumi up` after this version replaces each custom
+domain once. The replace deletes before it creates, so each hostname drops
+for a few seconds; the order is forced because a custom domain's id is
+deterministic per hostname, so a create-before-delete replace creates the
+domain and then deletes it. Run that apply attended. If the create fails
+after the delete, recover with `pulumi refresh` and then `pulumi up`. A
+stack whose custom domains already carry these values in state does not
+replace again.
+
 ### GitHubOidcResource
 
 A component that sets up GitHub Actions OIDC authentication with Google Cloud Platform (GCP). This creates:
