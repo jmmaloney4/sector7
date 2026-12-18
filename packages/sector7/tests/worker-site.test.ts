@@ -1,6 +1,6 @@
 import * as pulumi from "@pulumi/pulumi";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { WorkerSite } from "../workersite/worker-site";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkerSite, type WorkerSiteArgs } from "../workersite/worker-site";
 
 type MockResource = {
 	type: string;
@@ -8,7 +8,33 @@ type MockResource = {
 	inputs: Record<string, unknown>;
 };
 
+type DomainCall = {
+	name: string;
+	opts: pulumi.CustomResourceOptions | undefined;
+};
+
 const resources: MockResource[] = [];
+const domainCalls: DomainCall[] = [];
+
+// The mocks API hands `newResource` a resource's inputs but not its options
+// (`MockResourceArgs` has no `opts`), so capture them at the constructor.
+vi.mock("@pulumi/cloudflare", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@pulumi/cloudflare")>();
+
+	return {
+		...actual,
+		WorkersCustomDomain: class extends actual.WorkersCustomDomain {
+			constructor(
+				name: string,
+				args: import("@pulumi/cloudflare").WorkersCustomDomainArgs,
+				opts?: pulumi.CustomResourceOptions,
+			) {
+				domainCalls.push({ name, opts });
+				super(name, args, opts);
+			}
+		},
+	};
+});
 
 beforeAll(() => {
 	pulumi.runtime.setMocks({
@@ -34,6 +60,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	resources.length = 0;
+	domainCalls.length = 0;
 });
 
 function resolveOutput<T>(value: pulumi.Input<T>): Promise<T> {
@@ -592,5 +619,81 @@ describe("WorkerSite", () => {
 
 		expect(site.githubIdp).toBeUndefined();
 		expect(byName("-github-idp")).toHaveLength(0);
+	});
+});
+
+describe("WorkerSite custom domains", () => {
+	function createSite(
+		name: string,
+		extra?: Pick<
+			WorkerSiteArgs,
+			"customDomainEnabled" | "customDomainPreviewsEnabled"
+		>,
+	) {
+		return new WorkerSite(name, {
+			accountId: "account-123",
+			zoneId: "zone-123",
+			name,
+			domains: ["example.com", "www.example.com"],
+			r2Bucket: { bucketName: `${name}-assets` },
+			...extra,
+		});
+	}
+
+	// Under @pulumi/cloudflare 6.24+ a domain that leaves these unset diffs on
+	// every preview and no apply clears it, so the component must state them.
+	it("states enabled and previewsEnabled on every custom domain", async () => {
+		const site = createSite("stated-site");
+
+		await Promise.all(
+			site.workerDomains.map((domain) => resolveOutput(domain.id)),
+		);
+
+		// A site is named, not just "-domain-": an earlier test's domain can
+		// finish registering after the reset in `beforeEach`.
+		const domains = byName("stated-site-domain-");
+		expect(domains).toHaveLength(2);
+		for (const domain of domains) {
+			expect(domain.inputs.enabled).toBe(true);
+			expect(domain.inputs.previewsEnabled).toBe(false);
+		}
+	});
+
+	it("passes customDomainEnabled and customDomainPreviewsEnabled through", async () => {
+		const site = createSite("preview-site", {
+			customDomainEnabled: false,
+			customDomainPreviewsEnabled: true,
+		});
+
+		await Promise.all(
+			site.workerDomains.map((domain) => resolveOutput(domain.id)),
+		);
+
+		const domains = byName("preview-site-domain-");
+		expect(domains).toHaveLength(2);
+		for (const domain of domains) {
+			expect(domain.inputs.enabled).toBe(false);
+			expect(domain.inputs.previewsEnabled).toBe(true);
+		}
+	});
+
+	// A custom domain's id is deterministic per hostname, so a
+	// create-before-delete replace creates the domain and then deletes it.
+	it("replaces every custom domain delete-first", async () => {
+		const site = createSite("replace-site");
+
+		await resolveOutput(site.worker.id);
+
+		// The constructor capture, not the registered resources: the mocks API
+		// does not pass resource options to `newResource`.
+		expect(domainCalls.map((call) => call.name)).toEqual([
+			"replace-site-domain-0",
+			"replace-site-domain-1",
+		]);
+		for (const call of domainCalls) {
+			expect(call.opts?.parent).toBe(site);
+			expect(call.opts?.deleteBeforeReplace).toBe(true);
+			expect(call.opts?.ignoreChanges).toEqual(["certId"]);
+		}
 	});
 });
