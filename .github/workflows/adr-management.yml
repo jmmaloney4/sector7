@@ -101,7 +101,8 @@ jobs:
           # FM-2 fix: use --diff-filter=AM so renamed/modified ADR files are
           # also recognised as "touched", not just newly-added ones.
           # This list is used ONLY by the conflict-check step below.
-          TOUCHED_ADRS=$(git diff --name-only --diff-filter=AM "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB" || true)
+          # A failed diff fails the step, as it does in detect_new below.
+          TOUCHED_ADRS=$(git diff --name-only --diff-filter=AM "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB")
           if [ -z "$TOUCHED_ADRS" ]; then
             echo "has_touched_adrs=false" >> "$GITHUB_OUTPUT"
           else
@@ -119,7 +120,10 @@ jobs:
           # Use --diff-filter=A (added only) so that modified ADRs are NOT
           # passed to create-adr-placeholder, which would overwrite existing
           # ADR content with stub placeholder content (data loss).
-          NEW_ADRS=$(git diff --name-only --diff-filter=A "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB" || true)
+          # A failed diff fails the step. An empty list is a real answer, "this
+          # pull request adds no ADR": it releases the claims the pull request
+          # held, so it must never be how a failed diff reads.
+          NEW_ADRS=$(git diff --name-only --diff-filter=A "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB")
           # Always written: the reserve step reads it even when the list is empty,
           # because a pull request that dropped or renumbered its ADR releases its claim.
           echo "$NEW_ADRS" > /tmp/new_adrs.txt

@@ -622,7 +622,11 @@ the conflict-check or placeholder scripts (path traversal, injection via unusual
 characters). The scripts include path safety checks to mitigate this. In the
 reservation registry a file path is repeated in a commit message and a PR
 comment, so a path outside `[A-Za-z0-9._-]` segments ending in `.md` is
-refused rather than escaped.
+refused rather than escaped. That rule is for the files a pull request adds. A
+file already on the base branch is only read: whatever it is called, its
+number is taken; the status comment names it as
+`(omitted: not a path this action can repeat)` when its path is outside that
+rule.
 
 **Available mitigations (recommended for public repos):**
 

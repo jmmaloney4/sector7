@@ -35,6 +35,18 @@ done
 grep -q '^  expected_head:' "$action_yml" || fail "action.yml must declare expected_head"
 grep -q '^        EXPECTED_HEAD: ${{ inputs.expected_head }}$' "$action_yml" ||
   fail "action.yml must pass expected_head to the script as EXPECTED_HEAD"
+# The workflow hands this action two diffs' output, and an empty added list
+# releases a pull request's claims. A failed diff must fail the job, so each of
+# those two statements has to end where its command does: nothing may follow
+# that turns a failure into an empty list. Rename either variable and this
+# pin, together.
+workflow_yml="${ADR_WORKFLOW:-$actions_root/../../workflows/adr-management.yml}"
+[[ -f $workflow_yml ]] || fail "workflow not found: $workflow_yml"
+diff_lines=$(grep -c -E '^[[:space:]]*(TOUCHED_ADRS|NEW_ADRS)=\$\(git diff ' "$workflow_yml" || true)
+whole_lines=$(grep -c -E '^[[:space:]]*(TOUCHED_ADRS|NEW_ADRS)=\$\(git diff .*"\$ADR_GLOB"\)$' "$workflow_yml" || true)
+if [ "$diff_lines" -ne 2 ] || [ "$whole_lines" -ne 2 ]; then
+  fail "the workflow must not swallow a failed diff, an empty list releases claims: ${whole_lines} of ${diff_lines} diff statements end at their command; expected 2 of 2"
+fi
 
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_TERMINAL_PROMPT=0
@@ -180,6 +192,11 @@ $(cat "$LAST_OUT")"
 
 expect_log() {
   grep -qF -- "$1" "$LAST_LOG" || fail "expected the log to contain '$1'; got:
+$(cat "$LAST_LOG")"
+}
+
+expect_no_log() {
+  ! grep -qF -- "$1" "$LAST_LOG" || fail "expected the log not to contain '$1'; got:
 $(cat "$LAST_LOG")"
 }
 
@@ -440,6 +457,42 @@ expect_output 'has_conflict=true'
 expect_output 'is reserved by #7590 (`docs/internal/decisions/431-theirs.md`); this pull request adds `docs/internal/decisions/431-ours-too.md`'
 [ "$(reservation_tip)" = "$competitor" ] || fail "the loser of a race must not write"
 
+# --- a refused push whose second read fails is an error, not a lost race.
+# That read used to sit inside the comparison, which dropped its exit status:
+# a failed one read as an empty tip, which is "another run moved the branch"
+# whenever a tip had been read before, and the log blamed a race that did not
+# happen. The shim moves the branch before the script's first push, as the
+# race shim does, and fails every read of the branch after it.
+reread="$workdir/reread"
+mkdir -p "$reread"
+bash_script >"$reread/git" <<'REREAD'
+if [[ $1 == push && ! -e "$RACE_FIRED" ]]; then
+  : >"$RACE_FIRED"
+  "$RACE_HOOK"
+  : >"$RACE_SEEN"
+fi
+if [[ $1 == ls-remote && -e "$RACE_SEEN" && ${!#} == refs/heads/adr-reservations ]]; then
+  echo "fatal: simulated network failure" >&2
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+REREAD
+chmod +x "$reread/git"
+grep -l '/usr/bin/env' "$reread/git" 2>/dev/null &&
+  fail "a script made by this test uses /usr/bin/env, which the Nix sandbox lacks"
+reread_base=$(reservation_tip)
+git -C "$remote" push -q --force origin "${reread_base}^:refs/heads/$RESERVATION_REF"
+new_pr pre 7635
+add_adr pre 433-ours.md
+publish pre 7635
+PATH="$reread:$PATH" RACE_FIRED="$workdir/reread-fired-$RANDOM" RACE_HOOK="$hook" RACE_REMOTE="$remote" \
+  RACE_COMMIT="$reread_base" RACE_REF="$RESERVATION_REF" RACE_SEEN="$workdir/push-seen-$RANDOM" run_pr pre 7635
+expect_rc 1
+expect_log 'could not read adr-reservations after the refused push'
+expect_log 'simulated network failure'
+expect_no_log 'Another run moved'
+[ "$(reservation_tip)" = "$reread_base" ] || fail "a failed read after a refused push must not write"
+
 # --- several numbers in one PR
 new_pr pr8 7610
 add_adr pr8 442-first.md
@@ -573,6 +626,29 @@ expect_output 'is already on `main` as `(omitted: not a path this action can rep
 expect_no_output 'with`tick`'
 [ "$(reservation_tip)" = "$unsafe_tip" ] || fail "a conflict must not write"
 
+# --- numbers on the base branch under names git quotes: still taken. Listed
+# one name per line, git puts quotes round a name with a character outside
+# ASCII or a quote in it. The quoted form missed the pattern, so the number
+# read as free and another pull request could reserve it.
+printf -- '# ADR 447\n' >"$remote/$ADR_DIR/447-café.md"
+printf -- '# ADR 448\n' >"$remote/$ADR_DIR/448-a\"b.md"
+git -C "$remote" add -A
+git -C "$remote" commit -q -m 'land ADRs under names git quotes'
+git -C "$remote" push -q origin main
+new_pr pr11 7640
+add_adr pr11 447-copy.md
+add_adr pr11 448-copy.md
+publish pr11 7640
+quoted_tip=$(reservation_tip)
+run_pr pr11 7640
+expect_rc 1
+expect_output 'has_conflict=true'
+expect_output '- ADR `447` is already on `main` as `(omitted: not a path this action can repeat)`'
+expect_output '- ADR `448` is already on `main` as `(omitted: not a path this action can repeat)`'
+expect_no_output 'reserved_numbers'
+expect_no_output 'caf'
+[ "$(reservation_tip)" = "$quoted_tip" ] || fail "a conflict must not write"
+
 # ── Refusals: nothing is written ─────────────────────────────────────────────
 
 refusal_tip=$(reservation_tip)
@@ -616,8 +692,10 @@ RESERVATION_REF=double-registry run_pr pr8 7610
 expect_rc 1
 expect_log 'has two rows for ADR 431'
 
-# Paths this action refuses to repeat.
-for bad_path in '../escape.md' '/absolute.md' 'docs/with space.md' 'docs/with`tick`.md' 'docs/with@mention.md' 'docs/../../escape.md'; do
+# Paths this action refuses to repeat. The last two are matched bytewise: in
+# a UTF-8 locale with a collation order the first would pass the ASCII rule
+# and the second would read as ADR number 44٣.
+for bad_path in '../escape.md' '/absolute.md' 'docs/with space.md' 'docs/with`tick`.md' 'docs/with@mention.md' 'docs/../../escape.md' 'docs/café.md' 'docs/44٣-x.md'; do
   list="$workdir/bad-path.txt"
   printf '%s\n' "$bad_path" >"$list"
   run_action pr8 7610 "$list"

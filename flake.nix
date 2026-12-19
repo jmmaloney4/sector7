@@ -433,6 +433,7 @@
               pkgs.gnused
             ];
             ADR_RESERVE_ROOT = "${./.github/actions/reserve-adr-numbers}";
+            ADR_WORKFLOW = "${./.github/workflows/adr-management.yml}";
           } ''
             set -euo pipefail
             bash -n "$ADR_RESERVE_ROOT/script.sh"

@@ -17,6 +17,13 @@
 # Configuration comes from the environment; see action.yml.
 set -euo pipefail
 
+# Every pattern here is matched bytewise. In a UTF-8 locale with a collation
+# order a bracket range takes more than ASCII: [A-Z] an accented letter, [0-9]
+# a digit from another script, which would then read as an ADR number and
+# reach the registry. What is a safe path, and what is a number, must not
+# depend on the runner's locale.
+export LC_ALL=C
+
 REGISTRY_PATH=reservations.tsv
 MAX_ATTEMPTS=5
 export GIT_AUTHOR_NAME="GitHub Actions ADR Bot"
@@ -159,10 +166,14 @@ done <"$ADR_FILES"
 
 # Every path is listed and matched here, because ls-tree does not match a
 # wildcard pathspec. A failed listing must not read as "no ADRs on the base".
-base_paths=$(git ls-tree -r --name-only "origin/${BASE_REF}") ||
+# The names are read as they are, NUL-separated. Listed one per line, git
+# quotes a name that has a character outside ASCII, a quote or a newline; the
+# quoted form misses the pattern, and its number reads as free.
+base_list=$(mktemp)
+git ls-tree -r -z --name-only "origin/${BASE_REF}" >"$base_list" ||
   die "could not list origin/${BASE_REF}; fetch the base branch before this action"
 declare -A base_path_of=()
-while IFS= read -r path; do
+while IFS= read -r -d '' path; do
   # shellcheck disable=SC2053 # unquoted on purpose: the pattern is a glob
   [[ $path == $ADR_GLOB ]] || continue
   number=$(adr_number_of "${path##*/}")
@@ -171,7 +182,8 @@ while IFS= read -r path; do
   # the conflict comment, so repeat it only when that is safe.
   is_safe_adr_path "$path" || path='(omitted: not a path this action can repeat)'
   base_path_of["$number"]="${base_path_of[$number]:-$path}"
-done <<<"$base_paths"
+done <"$base_list"
+rm -f "$base_list"
 
 today=$(date -u +%Y-%m-%d)
 
@@ -410,8 +422,11 @@ while :; do
     break
   fi
   # The push is fast-forward only, so a rejection means another run moved the
-  # branch: read it again and decide again.
-  if [ "$(reservation_tip)" = "$tip" ]; then
+  # branch: read it again and decide again. A read that fails here must not
+  # read as a moved branch.
+  new_tip=$(reservation_tip) ||
+    die "could not read ${RESERVATION_REF} after the refused push; nothing was written. Re-run the job"
+  if [ "$new_tip" = "$tip" ]; then
     printf '%s\n' "$push_output" >&2
     die "could not push to ${RESERVATION_REF}"
   fi
