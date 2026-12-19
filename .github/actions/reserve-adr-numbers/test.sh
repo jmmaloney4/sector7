@@ -475,6 +475,41 @@ expect_output 'stale=true'
 expect_no_output 'reserved_numbers'
 [ "$(reservation_tip)" = "$stale_tip" ] || fail "a stale run must not write"
 
+# --- a read of the PR head that fails is an error, not "not moved"
+# HEAD_LOOKUP=fail makes that one ls-remote fail as a network error does;
+# HEAD_LOOKUP=absent makes it report no such ref, HEAD_LOOKUP=noise prints a
+# warning before the real answer.
+lookup="$workdir/head-lookup"
+mkdir -p "$lookup"
+bash_script >"$lookup/git" <<'LOOKUP'
+if [[ $1 == ls-remote && ${!#} == refs/pull/*/head ]]; then
+  case ${HEAD_LOOKUP:-} in
+  fail) echo "fatal: simulated network failure" >&2; exit 128 ;;
+  absent) exit 2 ;;
+  noise) echo "warning: redirected to another URL" >&2 ;;
+  esac
+fi
+exec "$REAL_GIT" "$@"
+LOOKUP
+chmod +x "$lookup/git"
+HEAD_LOOKUP=fail PATH="$lookup:$PATH" run_pr pr7 7600
+expect_rc 1
+expect_log 'could not read refs/pull/7600/head'
+expect_log 'simulated network failure'
+[ "$(reservation_tip)" = "$stale_tip" ] || fail "a failed read of the head must not write"
+
+# --- a PR with no head ref to compare against is not stale
+HEAD_LOOKUP=absent PATH="$lookup:$PATH" run_pr pr7 7600
+expect_rc 0
+expect_output 'reserved_numbers=440'
+expect_no_output 'stale=true'
+
+# --- a warning printed before the head must not read as a moved head
+HEAD_LOOKUP=noise PATH="$lookup:$PATH" run_pr pr8 7610
+expect_rc 0
+expect_output 'reserved_numbers=442, 443'
+expect_no_output 'stale=true'
+
 # ── Refusals: nothing is written ─────────────────────────────────────────────
 
 refusal_tip=$(reservation_tip)

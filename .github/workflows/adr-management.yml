@@ -130,6 +130,9 @@ jobs:
             echo "Newly-added ADR files:"
             cat /tmp/new_adrs.txt
           fi
+      # Always runs, whatever the pull request touches: the audit is of the
+      # whole tree, and the reserve step below is gated on this step's output.
+      # An `if:` here would also stop a pull request's rows being released.
       - name: Check ADR number conflicts
         id: check
         uses: ./.sector7/.github/actions/check-adr-conflicts

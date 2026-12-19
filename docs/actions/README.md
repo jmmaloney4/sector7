@@ -557,12 +557,13 @@ Set `reservation_ref` when a bot commit on the base branch is unwanted. A consum
 - **A number is taken** when a file with it is on `base_ref`, or when another open pull request holds a row for it. The status comment names the holder (`reserved by #7514` with its path, or `already on main` with the file there) and the job fails.
 - **One claim, one push**: a run replaces the whole file in a single fast-forward-only push, so two runs that want one number cannot both get it. The run that loses the push reads the registry again (up to five times), finds the winner's row, and reports the conflict without writing.
 - **Rows are dropped** once they protect nothing: the number has reached `base_ref`, the pull request is no longer open, or the pull request no longer adds the file (it was renamed or renumbered). Every run drops whatever it reads, so a number is not held by a closed pull request.
+- **A superseded run writes nothing**: when the pull request's head has moved on by the time a run is about to write, the run for the newer head owns the claim and the comment says so. A head that cannot be read fails the job instead of reading as not moved.
 - **Not enforced at merge**: like the placeholder stub, the registry is checked when this workflow runs for a pull request, not when the pull request merges.
 - **Delete the reservation branch and every claim is lost.** The next claim recreates it as an orphan branch, so a number held by an open pull request looks free until that pull request's next run claims it again.
 
 The step needs a token that can push the reservation branch (`contents: write`). A run whose token is read-only, such as a pull request from a fork under the `pull_request` event, fails the reservation step; the comment says nothing was written.
 
-The step is the composite action `.github/actions/reserve-adr-numbers`. Its inputs are `adr_files` (a file listing the ADR files the pull request adds, one per line; may be empty), `base_ref`, `reservation_ref`, `adr_glob`, `pr_number`, and `pr_url`, and it needs `GH_TOKEN` and `GH_REPO` in the environment. It runs in a checkout of the pull request head with the base branch fetched. Its outputs are `has_conflict`, `message` (the Markdown that names the holder) and `reserved_numbers`.
+The step is the composite action `.github/actions/reserve-adr-numbers`. Its inputs are `adr_files` (a file listing the ADR files the pull request adds, one per line; may be empty), `base_ref`, `reservation_ref`, `adr_glob`, `pr_number`, and `pr_url`, and it needs `GH_TOKEN` and `GH_REPO` in the environment. It runs in a checkout of the pull request head with the base branch fetched. Its outputs are `has_conflict`, `message` (the Markdown that names the holder), `reserved_numbers` and `stale`.
 
 #### Minimal consumer workflow (copy-paste)
 

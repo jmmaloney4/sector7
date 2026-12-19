@@ -159,10 +159,20 @@ load_registry() {
 }
 
 # Prints the pull request's current head when it is no longer the one this run
-# checked out, else nothing.
+# checked out, else nothing. A read that fails must not read as "not moved".
 pr_head_moved() {
-  local current
-  current=$(git ls-remote origin "refs/pull/${PR_NUMBER}/head" 2>/dev/null | awk 'NR == 1 { print $1 }') || return 0
+  local listing rc=0 current
+  listing=$(git ls-remote --exit-code origin "refs/pull/${PR_NUMBER}/head" 2>&1) || rc=$?
+  case $rc in
+  2) return 0 ;; # no such ref: nothing to compare against
+  0) ;;
+  *)
+    printf '%s\n' "$listing" >&2
+    die "could not read refs/pull/${PR_NUMBER}/head; nothing was written. Re-run the job"
+    ;;
+  esac
+  current=$(printf '%s\n' "$listing" |
+    awk -v ref="refs/pull/${PR_NUMBER}/head" '$2 == ref { print $1; exit }')
   if [ -n "$current" ] && [ "$current" != "$checked_out_head" ]; then
     printf '%s\n' "$current"
   fi
