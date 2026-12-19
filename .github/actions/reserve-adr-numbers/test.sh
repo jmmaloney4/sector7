@@ -56,8 +56,13 @@ pr_states="$workdir/pr-states"
 mkdir -p "$pr_states"
 bin="$workdir/bin"
 mkdir -p "$bin"
-cat >"$bin/gh" <<'FAKE'
-#!/usr/bin/env bash
+# Writes a bash script to stdout with an interpreter path that also works in a
+# Nix build sandbox, where /usr/bin/env does not exist.
+bash_script() {
+  printf '#!%s\n' "$(command -v bash)"
+  cat
+}
+bash_script >"$bin/gh" <<'FAKE'
 set -euo pipefail
 if [[ $1 == pr && $2 == view && $4 == --json && $5 == state && $6 == --jq && $7 == .state ]]; then
   exec cat "$PR_STATES/$3"
@@ -375,19 +380,21 @@ git -C "$remote" push -q --force origin "${before_b}:refs/heads/$RESERVATION_REF
 shim="$workdir/shim"
 hook="$workdir/race-hook.sh"
 mkdir -p "$shim"
-cat >"$shim/git" <<'SHIM'
-#!/usr/bin/env bash
+bash_script >"$shim/git" <<'SHIM'
 if [[ $1 == push && ! -e "$RACE_FIRED" ]]; then
   : >"$RACE_FIRED"
   "$RACE_HOOK"
 fi
 exec "$REAL_GIT" "$@"
 SHIM
-cat >"$hook" <<'HOOK'
-#!/usr/bin/env bash
+bash_script >"$hook" <<'HOOK'
 "$REAL_GIT" -C "$RACE_REMOTE" push -q origin "$RACE_COMMIT:refs/heads/$RACE_REF"
 HOOK
 chmod +x "$shim/git" "$hook"
+# The Nix build sandbox has no /usr/bin/env, so a script made here must carry
+# the interpreter path bash_script wrote.
+grep -l '/usr/bin/env' "$bin/gh" "$shim/git" "$hook" 2>/dev/null &&
+  fail "a script made by this test uses /usr/bin/env, which the Nix sandbox lacks"
 race() {
   PATH="$shim:$PATH" RACE_FIRED="$workdir/race-fired-$RANDOM" RACE_HOOK="$hook" RACE_REMOTE="$remote" \
     RACE_COMMIT="$1" RACE_REF="$RESERVATION_REF" run_pr "$2" "$3"

@@ -1,9 +1,5 @@
 name: Reserve ADR Numbers
-description: >-
-  Claims the ADR numbers a pull request adds in reservations.tsv on a branch this action owns,
-  and never writes the base branch. A number is taken when a file with it is on the base branch
-  or another open pull request has claimed it. Run it in a checkout of the pull request head,
-  with the base branch fetched, and with GH_TOKEN and GH_REPO in the environment.
+description: Claims the ADR numbers a pull request adds in reservations.tsv on a branch this action owns, and never writes the base branch. A number is taken when a file with it is on the base branch or another open pull request has claimed it. Run it in a checkout of the pull request head, with the base branch fetched, and with GH_TOKEN and GH_REPO in the environment.
 inputs:
   adr_files:
     description: Path to a file listing the ADR files the pull request adds (one per line; may be empty)
