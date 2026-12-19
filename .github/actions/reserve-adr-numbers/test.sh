@@ -31,6 +31,10 @@ grep -q '^  reservation_ref:' "$action_yml" || fail "action.yml must declare res
 for name in has_conflict reserved_numbers message stale; do
   grep -q "^  ${name}:" "$action_yml" || fail "action.yml must declare the ${name} output"
 done
+# An input the script requires must be declared and passed through.
+grep -q '^  expected_head:' "$action_yml" || fail "action.yml must declare expected_head"
+grep -q '^        EXPECTED_HEAD: ${{ inputs.expected_head }}$' "$action_yml" ||
+  fail "action.yml must pass expected_head to the script as EXPECTED_HEAD"
 
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_TERMINAL_PROMPT=0
@@ -116,6 +120,7 @@ run_action() {
   (
     cd "$clone"
     ADR_FILES="$3" PR_NUMBER="$2" PR_URL="https://github.com/example/repo/pull/$2" \
+      EXPECTED_HEAD="${EXPECTED_HEAD:-$(git -C "$clone" rev-parse HEAD)}" \
       BASE_REF="${BASE_REF:-main}" RESERVATION_REF="${RESERVATION_REF:-adr-reservations}" ADR_GLOB="$GLOB" \
       GH_TOKEN=fake-token GH_REPO=example/repo GITHUB_OUTPUT="$out" PATH="$bin:$PATH" bash "$script" >"$log" 2>&1
   ) || LAST_RC=$?
@@ -130,8 +135,9 @@ added_list() {
   printf '%s\n' "$list"
 }
 
-# Runs the action for a published PR. Set RESERVATION_REF or PATH before the
-# call to vary the inputs.
+# Runs the action for a published PR, as an event for its checked-out head
+# would. Set EXPECTED_HEAD before the call to name another head, or
+# RESERVATION_REF or PATH to vary the inputs.
 run_pr() {
   run_action "$1" "$2" "$(added_list "$1")"
 }
@@ -139,8 +145,13 @@ run_pr() {
 # Runs the script by hand, without GITHUB_OUTPUT, on a complete default
 # environment; the VAR=value arguments that follow the clone override it.
 run_raw() {
-  local clone="$workdir/$1"
+  local clone="$workdir/$1" arg
   shift
+  # The event named the clone's HEAD, unless a VAR=value argument says else.
+  local -a expected=("EXPECTED_HEAD=$(git -C "$clone" rev-parse HEAD)")
+  for arg in "$@"; do
+    [[ $arg == EXPECTED_HEAD=* ]] && expected=()
+  done
   LAST_RC=0
   LAST_OUT=/dev/null
   LAST_LOG="$workdir/raw-log-$RANDOM"
@@ -148,7 +159,7 @@ run_raw() {
   (
     cd "$clone"
     env ADR_FILES="$empty_list" PR_NUMBER=7610 BASE_REF=main RESERVATION_REF=adr-reservations ADR_GLOB="$GLOB" \
-      GH_TOKEN=fake-token GH_REPO=example/repo "$@" PATH="$bin:$PATH" bash "$script" >"$LAST_LOG" 2>&1
+      GH_TOKEN=fake-token GH_REPO=example/repo "${expected[@]}" "$@" PATH="$bin:$PATH" bash "$script" >"$LAST_LOG" 2>&1
   ) || LAST_RC=$?
 }
 
@@ -510,6 +521,58 @@ expect_rc 0
 expect_output 'reserved_numbers=442, 443'
 expect_no_output 'stale=true'
 
+# --- a checkout that is not the PR head is refused, not read as superseded.
+# EXPECTED_HEAD is the head the event named. A caller that checked out the
+# merge ref (a merge of the PR head, as refs/pull/<n>/merge is) once read as
+# superseded on every run: the job stayed green and nothing was reserved.
+new_pr pr9 7620
+add_adr pr9 444-ninth.md
+publish pr9 7620
+event_head=$(git -C "$workdir/pr9" rev-parse HEAD)
+git clone -q "$workdir/pr9" "$workdir/pr9-merge"
+git -C "$workdir/pr9-merge" remote set-url origin "$remote.origin.git"
+git -C "$workdir/pr9-merge" switch -q -c side 'HEAD^'
+printf 'side\n' >"$workdir/pr9-merge/side.txt"
+git -C "$workdir/pr9-merge" add -A
+git -C "$workdir/pr9-merge" commit -q -m 'side'
+git -C "$workdir/pr9-merge" switch -q main
+git -C "$workdir/pr9-merge" merge -q --no-ff side -m 'merge side'
+[ "$(git -C "$workdir/pr9-merge" rev-parse HEAD)" != "$event_head" ] ||
+  fail "the merge fixture must not be the PR head"
+merge_tip=$(reservation_tip)
+EXPECTED_HEAD="$event_head" run_pr pr9-merge 7620
+expect_rc 1
+expect_log 'neither the pull request head this run is for'
+expect_log "(${event_head})"
+expect_no_output 'stale=true'
+[ "$(reservation_tip)" = "$merge_tip" ] || fail "a checkout that is not the PR head must not write"
+
+# --- a checkout that is newer than the head the event named is accepted: the
+# pull request moved on before the checkout, and the checkout is its head
+add_adr pr9 445-tenth.md
+publish pr9 7620
+EXPECTED_HEAD="$event_head" run_pr pr9 7620
+expect_rc 0
+expect_output 'reserved_numbers=444, 445'
+expect_log 'newer than the head this run was triggered for'
+
+# --- a number on the base branch under a path this action cannot repeat: the
+# number is still taken, and the path is not echoed
+printf -- '# ADR 446\n' >"$remote/$ADR_DIR/446-with\`tick\`.md"
+git -C "$remote" add -A
+git -C "$remote" commit -q -m 'land an ADR whose path cannot be repeated'
+git -C "$remote" push -q origin main
+new_pr pr10 7630
+add_adr pr10 446-copy.md
+publish pr10 7630
+unsafe_tip=$(reservation_tip)
+run_pr pr10 7630
+expect_rc 1
+expect_output 'has_conflict=true'
+expect_output 'is already on `main` as `(omitted: not a path this action can repeat)`'
+expect_no_output 'with`tick`'
+[ "$(reservation_tip)" = "$unsafe_tip" ] || fail "a conflict must not write"
+
 # ── Refusals: nothing is written ─────────────────────────────────────────────
 
 refusal_tip=$(reservation_tip)
@@ -579,6 +642,12 @@ expect_log 'GH_TOKEN env var is required'
 run_raw pr8 PR_NUMBER=abc
 expect_rc 1
 expect_log 'PR_NUMBER must be numeric'
+run_raw pr8 EXPECTED_HEAD=
+expect_rc 1
+expect_log 'EXPECTED_HEAD is required'
+run_raw pr8 EXPECTED_HEAD=abc123
+expect_rc 1
+expect_log 'EXPECTED_HEAD must be a full commit sha'
 run_raw pr8 ADR_FILES="$workdir/does-not-exist.txt"
 expect_rc 1
 expect_log "does not exist"

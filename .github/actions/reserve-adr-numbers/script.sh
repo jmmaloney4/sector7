@@ -11,7 +11,8 @@
 #
 # Exit 0 after a push, when nothing needed pushing, or when the run is for a
 # head the pull request has moved past (stale=true). Exit 1 with nothing
-# written on a conflict or a refused input.
+# written on a conflict, a checkout that is not the pull request's head, or a
+# refused input.
 #
 # Configuration comes from the environment; see action.yml.
 set -euo pipefail
@@ -68,6 +69,13 @@ done
 PR_NUMBER="${PR_NUMBER:-}"
 PR_URL="${PR_URL:-}"
 [[ $PR_NUMBER =~ ^[0-9]+$ ]] || die "PR_NUMBER must be numeric"
+# The head the event that started this run named. Required: without it a
+# checkout that is not the pull request's head cannot be told from a run that
+# is merely late (see below).
+EXPECTED_HEAD="${EXPECTED_HEAD:-}"
+[ -n "$EXPECTED_HEAD" ] || die "EXPECTED_HEAD is required: the full sha of the pull request head this run is for"
+[[ $EXPECTED_HEAD =~ ^[0-9a-f]{40}$ ]] ||
+  die "EXPECTED_HEAD must be a full commit sha, got '${EXPECTED_HEAD}'"
 case "$BASE_REF$RESERVATION_REF$ADR_GLOB" in
 *$'\n'* | *$'\r'*)
   die "BASE_REF, RESERVATION_REF, and ADR_GLOB must not contain newlines"
@@ -84,10 +92,52 @@ git check-ref-format --branch "$RESERVATION_REF" >/dev/null 2>&1 ||
   die "RESERVATION_REF is not a valid branch name: '${RESERVATION_REF}'"
 [ -f "$ADR_FILES" ] || die "ADR_FILES '${ADR_FILES}' does not exist"
 
-# The head this run checked out. When the pull request has moved on by the
-# time this action writes, the run for the newer head owns the claim and this
-# run stays out of its way.
+# The head this run examined. When the pull request has moved on by the time
+# this action writes, the run for the newer head owns the claim and this run
+# stays out of its way.
 checked_out_head=$(git rev-parse HEAD)
+
+# Sets PR_HEAD to the pull request's current head, or nothing when it has
+# none. A read that fails must not read as an answer.
+read_pr_head() {
+  local listing rc=0
+  PR_HEAD=""
+  listing=$(git ls-remote --exit-code origin "refs/pull/${PR_NUMBER}/head" 2>&1) || rc=$?
+  case $rc in
+  0) ;;
+  2) return 0 ;; # no such ref
+  *)
+    printf '%s\n' "$listing" >&2
+    die "could not read refs/pull/${PR_NUMBER}/head; nothing was written. Re-run the job"
+    ;;
+  esac
+  PR_HEAD=$(printf '%s\n' "$listing" |
+    awk -v ref="refs/pull/${PR_NUMBER}/head" '$2 == ref { print $1; exit }')
+}
+
+# Prints the pull request's current head when it is no longer the one this run
+# examined, else nothing.
+pr_head_moved() {
+  read_pr_head
+  if [ -n "$PR_HEAD" ] && [ "$PR_HEAD" != "$checked_out_head" ]; then
+    printf '%s\n' "$PR_HEAD"
+  fi
+  return 0
+}
+
+# A run speaks only for the head it examined, so its checkout must be the pull
+# request's head. Otherwise the stale check cannot tell a late run from a
+# caller that checked out something else (the merge ref, say), and such a
+# caller reads as late on every run: the job stays green and nothing is ever
+# reserved. The checkout may be newer than the head the event named, when the
+# pull request moved on before the checkout.
+if [ "$EXPECTED_HEAD" != "$checked_out_head" ]; then
+  read_pr_head
+  [ "$PR_HEAD" = "$checked_out_head" ] ||
+    die "HEAD is ${checked_out_head}: neither the pull request head this run is for (${EXPECTED_HEAD}) nor the pull request's current head. Check out refs/pull/${PR_NUMBER}/head; nothing was written"
+  printf 'The checkout is newer than the head this run was triggered for: the pull request moved on from %s to %s\n' \
+    "$EXPECTED_HEAD" "$checked_out_head"
+fi
 
 # ── What this pull request adds, and what the base branch already has ────────
 
@@ -117,6 +167,9 @@ while IFS= read -r path; do
   [[ $path == $ADR_GLOB ]] || continue
   number=$(adr_number_of "${path##*/}")
   [ -n "$number" ] || continue
+  # The number is taken whatever the file is called. The path is repeated in
+  # the conflict comment, so repeat it only when that is safe.
+  is_safe_adr_path "$path" || path='(omitted: not a path this action can repeat)'
   base_path_of["$number"]="${base_path_of[$number]:-$path}"
 done <<<"$base_paths"
 
@@ -156,27 +209,6 @@ load_registry() {
     die "branch '${RESERVATION_REF}' has no ${REGISTRY_PATH} at its tip, so it is not a reservation registry"
   registry_old=$(git show "${tip}:${REGISTRY_PATH}")
   base_tree=$(git rev-parse "${tip}^{tree}")
-}
-
-# Prints the pull request's current head when it is no longer the one this run
-# checked out, else nothing. A read that fails must not read as "not moved".
-pr_head_moved() {
-  local listing rc=0 current
-  listing=$(git ls-remote --exit-code origin "refs/pull/${PR_NUMBER}/head" 2>&1) || rc=$?
-  case $rc in
-  2) return 0 ;; # no such ref: nothing to compare against
-  0) ;;
-  *)
-    printf '%s\n' "$listing" >&2
-    die "could not read refs/pull/${PR_NUMBER}/head; nothing was written. Re-run the job"
-    ;;
-  esac
-  current=$(printf '%s\n' "$listing" |
-    awk -v ref="refs/pull/${PR_NUMBER}/head" '$2 == ref { print $1; exit }')
-  if [ -n "$current" ] && [ "$current" != "$checked_out_head" ]; then
-    printf '%s\n' "$current"
-  fi
-  return 0
 }
 
 # ── Deciding ─────────────────────────────────────────────────────────────────

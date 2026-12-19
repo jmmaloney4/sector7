@@ -17,6 +17,9 @@ inputs:
   pr_number:
     description: Number of the pull request that owns the claim
     required: true
+  expected_head:
+    description: Full sha of the pull request head this run is for (github.event.pull_request.head.sha). The action fails before writing when its checkout is neither that commit nor the pull request's current head.
+    required: true
   pr_url:
     description: Pull request URL (used in the commit message)
     required: false
@@ -43,6 +46,7 @@ runs:
         ADR_FILES: ${{ inputs.adr_files }}
         PR_URL: ${{ inputs.pr_url }}
         PR_NUMBER: ${{ inputs.pr_number }}
+        EXPECTED_HEAD: ${{ inputs.expected_head }}
         BASE_REF: ${{ inputs.base_ref }}
         RESERVATION_REF: ${{ inputs.reservation_ref }}
         ADR_GLOB: ${{ inputs.adr_glob }}

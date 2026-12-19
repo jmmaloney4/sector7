@@ -170,6 +170,9 @@ jobs:
           adr_glob: ${{ inputs.adr_glob }}
           pr_number: ${{ inputs.pr_number }}
           pr_url: ${{ inputs.pr_url }}
+          # The head this run is for. The action refuses a checkout that is
+          # not the pull request's head, instead of reading it as superseded.
+          expected_head: ${{ github.event.pull_request.head.sha }}
       - name: Post ADR check status comment
         if: always()
         env:
