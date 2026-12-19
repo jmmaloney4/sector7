@@ -418,6 +418,29 @@
             touch $out
           '';
 
+        # ADR number claims never give one number to two pull requests: one
+        # fast-forward-only push per run, a lost race is re-read, a stale run
+        # writes nothing, and so does every refusal. Local git remotes and a
+        # fake `gh` only; nothing here contacts GitHub.
+        checks.gha-reserve-adr-numbers =
+          pkgs.runCommand "gha-reserve-adr-numbers" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.gawk
+              pkgs.git
+              pkgs.gnugrep
+              pkgs.gnused
+            ];
+            ADR_RESERVE_ROOT = "${./.github/actions/reserve-adr-numbers}";
+          } ''
+            set -euo pipefail
+            bash -n "$ADR_RESERVE_ROOT/script.sh"
+            bash -n "$ADR_RESERVE_ROOT/test.sh"
+            bash "$ADR_RESERVE_ROOT/test.sh"
+            touch $out
+          '';
+
         devShells.default = pkgs.mkShell {
           inputsFrom = [
             config.jackpkgs.outputs.devShell
