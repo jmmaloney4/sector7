@@ -501,7 +501,7 @@ jobs:
 ### 🧾 `adr-management.yml`
 
 - **Path**: `.github/workflows/adr-management.yml` (callable-only)
-- **Purpose**: Reserve ADR numbers by creating placeholder ADR files on the base branch and comment on PRs when ADR numbers conflict
+- **Purpose**: Reserve ADR numbers and comment on PRs when ADR numbers conflict. By default a placeholder ADR file is pushed to the base branch; with `reservation_ref` the numbers are claimed in a registry on a branch the bot owns instead, and the base branch is never written ([reservation registry](#reservation-registry-reservation_ref))
 - **Important**: This workflow runs under `workflow_call`, so the caller must pass PR context (`pr_number`, `pr_url`, and a PR head `ref`).
 - **Required inputs**:
   - **repository**: Repository to checkout (`owner/repo`), typically `${{ github.repository }}`
@@ -511,8 +511,10 @@ jobs:
 - **Optional inputs**:
   - **runs-on**: Runner label(s) (defaults to `["self-hosted","heavy"]`). Self-hosted ARC runners must include a tier label: `light` or `heavy`.
   - **base_ref**: Base branch/ref to compare against (defaults to `main`)
-  - **adr_glob**: ADR file glob to watch (defaults to `docs/internal/decisions/*.md`)
+  - **adr_glob**: ADR file glob to watch (defaults to `docs/internal/designs/*.md`, this repo's ADR directory; pass the consumer's)
   - **post-generate-command**: Optional bash run after the placeholder stub is written and before commit (forwarded to `create-adr-placeholder`; default empty)
+  - **commit_message**: Custom commit message for the placeholder commit (default empty)
+  - **reservation_ref**: Branch that holds the reservation registry (e.g. `adr-reservations`; default empty). When set, no placeholder is written; see [reservation registry](#reservation-registry-reservation_ref)
 
 The reusable workflow's `Create and push placeholder` step calls the composite action
 `.github/actions/create-adr-placeholder` (also usable directly from a caller workflow) and forwards the `post-generate-command` input to it.
@@ -547,6 +549,23 @@ Example hook (also cited in `action.yml`):
 
 When you call `adr-management.yml`, pass the same `post-generate-command` value on the workflow's `with:` map (see below) instead of invoking the composite action directly.
 
+#### Reservation registry: `reservation_ref`
+
+Set `reservation_ref` when a bot commit on the base branch is unwanted. A consumer that merges only through a merge train is requeued by every commit that lands on the base branch while its batch is gating, so for it a placeholder per ADR costs more than the number it reserves. In this mode the base branch is never written, and `commit_message` and `post-generate-command` are not used.
+
+- **Registry**: `reservations.tsv` on the reservation branch, an orphan branch created on the first claim. One row per number claimed by an open pull request: the number, the path of the ADR file that pull request adds, the pull request number, and the date reserved (UTC). Read it with `gh api "repos/<owner>/<repo>/contents/reservations.tsv?ref=adr-reservations" --jq .content | base64 -d`.
+- **A number is taken** when a file with it is on `base_ref`, or when another open pull request holds a row for it. The status comment names the holder (`reserved by #7514` with its path, or `already on main` with the file there) and the job fails.
+- **One claim, one push**: a run replaces the whole file in a single fast-forward-only push, so two runs that want one number cannot both get it. The run that loses the push reads the registry again (up to five times), finds the winner's row, and reports the conflict without writing.
+- **Rows are dropped** once they protect nothing: the number has reached `base_ref`, the pull request is no longer open, or the pull request no longer adds the file (it was renamed or renumbered). Every run drops whatever it reads, so a number is not held by a closed pull request. A row is dropped by a run, so a trigger that filters on paths leaves a row in place once the pull request's diff stops touching them: it then goes at that pull request's next run, or at the next run after it closes or its number reaches `base_ref`.
+- **A superseded run writes nothing**: when the pull request's head has moved on by the time a run is about to write, the run for the newer head owns the claim and the comment says so. A head that cannot be read fails the job instead of reading as not moved.
+- **The checkout must be the pull request's head**: the workflow passes `expected_head`, the head the event named, and the action fails before writing when its checkout is neither that commit nor the pull request's current head. Otherwise a caller that checked out something else (the merge ref, say) would read as superseded on every run and never reserve anything.
+- **Not enforced at merge**: like the placeholder stub, the registry is checked when this workflow runs for a pull request, not when the pull request merges.
+- **Delete the reservation branch and every claim is lost.** The next claim recreates it as an orphan branch, so a number held by an open pull request looks free until that pull request's next run claims it again.
+
+The step needs a token that can push the reservation branch (`contents: write`). A run whose token is read-only, such as a pull request from a fork under the `pull_request` event, fails the reservation step; the comment says nothing was written.
+
+The step is the composite action `.github/actions/reserve-adr-numbers`. Its inputs are `adr_files` (a file listing the ADR files the pull request adds, one per line; may be empty), `base_ref`, `reservation_ref`, `adr_glob`, `pr_number`, `expected_head` (the full sha of the pull request head the run is for), and `pr_url`, and it needs `GH_TOKEN` and `GH_REPO` in the environment. It runs in a checkout of the pull request head with the base branch fetched. Its outputs are `has_conflict`, `message` (the Markdown that names the holder), `reserved_numbers` and `stale`.
+
 #### Minimal consumer workflow (copy-paste)
 
 ```yaml
@@ -573,6 +592,7 @@ jobs:
       pr_number: ${{ github.event.pull_request.number }}
       pr_url: ${{ github.event.pull_request.html_url }}
       # post-generate-command: nix fmt && python scripts/generate_internal_indexes.py
+      # reservation_ref: adr-reservations  # claim numbers in the registry; no stub on the base branch
 ```
 
 #### Security: `pull_request_target` and fork PRs
@@ -590,14 +610,23 @@ attack surface: a malicious fork PR could try to abuse the write token that
 
 The ADR workflow only reads file *names* from the PR head — it never executes
 any code from the PR branch. The only privileged operation is pushing a
-placeholder commit to the base branch. There is no `npm install`, `make`, or
-shell execution of PR-provided content.
+placeholder commit to the base branch, or with `reservation_ref` a commit to
+the reservation branch. There is no `npm install`, `make`, or shell execution
+of PR-provided content. (`post-generate-command` is the caller's own command,
+not the pull request's.)
 
 **Residual risk:**
 
 A malicious PR could craft ADR filenames designed to exploit shell handling in
 the conflict-check or placeholder scripts (path traversal, injection via unusual
-characters). The scripts include path safety checks to mitigate this.
+characters). The scripts include path safety checks to mitigate this. In the
+reservation registry a file path is repeated in a commit message and a PR
+comment, so a path outside `[A-Za-z0-9._-]` segments ending in `.md` is
+refused rather than escaped. That rule is for the files a pull request adds. A
+file already on the base branch is only read: whatever it is called, its
+number is taken; the status comment names it as
+`(omitted: not a path this action can repeat)` when its path is outside that
+rule.
 
 **Available mitigations (recommended for public repos):**
 
