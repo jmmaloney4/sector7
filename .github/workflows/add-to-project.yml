@@ -38,7 +38,7 @@ jobs:
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@7b90e756bb601422bb33ba679c6388ce872f668d # main
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@082bc5fce45f2f0f64892fa29a7df4f87f150b6c # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
