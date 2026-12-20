@@ -22,7 +22,8 @@ done
 status=0
 
 # A step is a list item: from its `- ` line to the next line in that column or one
-# further left. Every line of the step is read, wherever the input sits in it.
+# further left. Every line of the step is read, wherever the input sits in it; a
+# comment line is not read.
 for file in "${files[@]}"; do
   awk '
     function first(line) { return match(line, /[^ ]/) }
@@ -33,7 +34,7 @@ for file in "${files[@]}"; do
     BEGIN { quoted = "[\"" sprintf("%c", 39) "]?" }
     {
       text[FNR] = $0
-      if ($0 ~ /uses: actions\/checkout@/) uses[++count] = FNR
+      if (solid($0) && $0 ~ ("uses: *" quoted "actions/checkout@")) uses[++count] = FNR
     }
     END {
       for (u = 1; u <= count; u++) {
@@ -48,7 +49,7 @@ for file in "${files[@]}"; do
         end = line + 1
         while (end <= FNR && !(solid(text[end]) && first(text[end]) <= first(text[start]))) end++
         for (k = start; k < end; k++) {
-          if (text[k] ~ "(^|[ {,])path: *" quoted "(\\./)?\\.sector7/?" quoted "([,} ]|$)") {
+          if (solid(text[k]) && text[k] ~ "(^|[ {,])path: *" quoted "(\\./)?\\.sector7/?" quoted "([,} ]|$)") {
             printf "%s:%d: actions/checkout checks sector7 out at .sector7, which leaves its blobs to a lazy fetch. eager-checkout is that step now (cavinsresearch/zeus#7549)\n", FILENAME, k
             bad = 1
           }
@@ -59,8 +60,9 @@ for file in "${files[@]}"; do
   ' "$file" 1>&2 || status=1
 done
 
-# Every use of the action names the same commit, by its full SHA.
-uses="$(grep -h -o 'eager-checkout@[^[:space:]]*' "${files[@]}" || true)"
+# Every use of the action names the same commit, by its full SHA. A comment line is no
+# use here either.
+uses="$(grep -h -v '^[[:space:]]*#' "${files[@]}" | grep -o 'eager-checkout@[^[:space:]]*' || true)"
 pins="$(printf '%s\n' "${uses}" | LC_ALL=C sort -u)"
 [[ ${pins} =~ ^eager-checkout@[0-9a-f]{40}$ ]] || {
   echo "the workflows must use one commit of eager-checkout, by its full SHA; found: ${pins:-nothing}" >&2

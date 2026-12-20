@@ -15,6 +15,9 @@ ref="${INPUT_REF:?}"
 path="${INPUT_PATH:-.sector7}"
 sparse="${INPUT_SPARSE_CHECKOUT:-}"
 token="${INPUT_TOKEN:-}"
+# The inputs are this step's environment, which every command started below would
+# inherit. The token stays in this shell: it is not exported, and it is unset here.
+unset INPUT_REPOSITORY INPUT_REF INPUT_PATH INPUT_SPARSE_CHECKOUT INPUT_TOKEN
 
 # The fetch moves about 1 MB and takes seconds. A stalled TLS handshake is what the
 # deadline cuts (libcurl otherwise waits 300 s). Three tries, then the job stops.
@@ -41,8 +44,14 @@ fail_checkout() {
 [[ ${ref} =~ ^[0-9a-f]{40}$ ]] ||
   fail "ref must be a full commit SHA (40 hex characters), not '${ref}'."
 # The directory is removed and made again below, so it is a plain path under the
-# workspace: the workspace itself, its parent and anything outside it are refused.
-[[ ${path} =~ ^[[:alnum:]_.-]+(/[[:alnum:]_.-]+)*/?$ && ${path} != *..* && ${path} != "." ]] ||
+# workspace: one or more segments, none of them `.` or `..`. So the workspace itself,
+# its parent and anything outside it cannot be named.
+IFS=/ read -r -a segments <<<"${path%/}"
+under_workspace=true
+for segment in "${segments[@]}"; do
+  [[ ${segment} =~ ^[[:alnum:]_.-]+$ && ${segment} != "." && ${segment} != ".." ]] || under_workspace=false
+done
+[ "${#segments[@]}" -gt 0 ] && [ "${under_workspace}" = true ] ||
   fail "path must be a relative directory path under the workspace, not '${path}'."
 
 server="${GITHUB_SERVER_URL:-https://github.com}"
@@ -55,8 +64,9 @@ action_path="${GITHUB_ACTION_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [ -d "${action_path}" ] || fail "the directory of this action, '${action_path}', is not there."
 in_repository=.github/actions/eager-checkout
 
-# The token reaches the one fetch process and nothing else: it is an environment
-# variable of that process, and is written nowhere under .git.
+# The token is a variable of this shell, which it leaves once. The fetch process, and
+# nothing else this step starts, gets the header derived from it, as an environment
+# variable; nothing of it is written under .git.
 auth=()
 if [ -n "${token}" ]; then
   basic="$(printf 'x-access-token:%s' "${token}" | base64 | tr -d '\n')"
@@ -75,14 +85,17 @@ if [ -e "${dir}" ]; then
   rm -rf -- "${dir}"
 fi
 
+# An attempt runs in a command substitution that a `||` list holds (below), where bash
+# ignores `set -e`: so each command here hands off to the next, and the first to fail
+# ends the attempt with its status.
+# No `--filter`: the pack that comes back is everything the commit names.
 fetch_pin() {
-  rm -rf -- "${dir}"
-  mkdir -p -- "${dir}"
-  git -c init.defaultBranch=main init -q "${dir}"
-  git -C "${dir}" remote add origin "${url}"
-  # No `--filter`: the pack that comes back is everything the commit names.
-  env "${auth[@]}" timeout --kill-after=10s "${deadline_seconds}s" \
-    git -C "${dir}" fetch --no-tags --no-recurse-submodules --depth=1 origin "${ref}"
+  rm -rf -- "${dir}" &&
+    mkdir -p -- "${dir}" &&
+    git -c init.defaultBranch=main init -q "${dir}" &&
+    git -C "${dir}" remote add origin "${url}" &&
+    env "${auth[@]}" timeout --kill-after=10s "${deadline_seconds}s" \
+      git -C "${dir}" fetch --no-tags --no-recurse-submodules --depth=1 origin "${ref}"
 }
 
 succeeded=false
@@ -98,7 +111,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
   case "${status}" in
   124) reason="it did not finish within ${deadline_seconds} s" ;;
   137) reason="it was still running ${deadline_seconds} s after being told to stop" ;;
-  *) reason="git exited with status ${status}" ;;
+  *) reason="a command exited with status ${status}" ;;
   esac
   if ((attempt < attempts)); then
     echo "::warning title=eager checkout::attempt ${attempt} of ${attempts} to fetch ${ref} from ${repository} failed (${reason}); trying again"
@@ -118,21 +131,25 @@ if [ -n "${sparse}" ]; then
       sed '/^$/d' >"${dir}/.git/info/sparse-checkout" <<<"${sparse}"
   } || fail_checkout "the sparse-checkout patterns could not be written at ${path}."
 fi
-git -C "${dir}" -c advice.detachedHead=false checkout -q --force --detach "${ref}" ||
-  fail_checkout "git could not check out ${ref} at ${path}."
 
-# Four checks, each a way the next step could otherwise run from the wrong thing.
-head="$(git -C "${dir}" rev-parse HEAD)" || fail_checkout "git could not read HEAD at ${path}."
-[ "${head}" = "${ref}" ] ||
-  fail_checkout "${path} is at ${head}, not the requested ${ref} of ${repository}."
+# Four checks, each a way the job could otherwise run from the wrong thing, or wait on
+# the network.
 
 # A partial clone fetches a missing object when something reads it, and that is the
-# wait this action exists to remove. Without this setting a missing object is a
-# git error instead.
+# wait this action exists to remove. The fetch above brings no filter, so this holds it
+# to that, before the checkout, which is the first command that would wait. Without the
+# setting a missing object is a git error instead.
 partial="$(git -C "${dir}" config --local --name-only \
   --get-regexp '^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$' || true)"
 [ -z "${partial}" ] ||
-  fail_checkout "the checkout of ${ref} from ${repository} is a partial clone (${partial//$'\n'/ }): a later command could wait on the network for an object."
+  fail_checkout "the fetch of ${ref} from ${repository} made a partial clone (${partial//$'\n'/ }): its checkout, or a later command, could wait on the network for an object."
+
+git -C "${dir}" -c advice.detachedHead=false checkout -q --force --detach "${ref}" ||
+  fail_checkout "git could not check out ${ref} at ${path}."
+
+head="$(git -C "${dir}" rev-parse HEAD)" || fail_checkout "git could not read HEAD at ${path}."
+[ "${head}" = "${ref}" ] ||
+  fail_checkout "${path} is at ${head}, not the requested ${ref} of ${repository}."
 
 # `--missing=print` lists a missing object and never fetches it, so this walks
 # every tree and blob of the commit, the ones left off disk included.

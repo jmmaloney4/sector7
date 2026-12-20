@@ -87,7 +87,8 @@ shim() { # shim <name>: $shim_dir/<name> is bash running the script on stdin
 # where the second word is 1 when the token config is in the environment. A fetch can
 # be made to fail (FAIL_FETCH=<n>: the first n), to hang (HANG_FETCH=1), or to carry
 # a blob filter (FILTER_FETCH=1); LOSE_BLOB=<object> removes that object after it,
-# and FAIL_REV_LIST=1 makes the walk over objects fail.
+# FAIL_REV_LIST=1 makes the walk over objects fail, and FAIL_INIT=1 the `git init`
+# before a fetch.
 shim git <<'EOF'
 sub=other
 for arg in "$@"; do
@@ -97,10 +98,17 @@ for arg in "$@"; do
   esac
 done
 echo "$sub ${GIT_CONFIG_COUNT:-0}" >>"$SHIM_DIR/git.log"
+# A git command that inherits the input holding the token, as every command did before
+# main.sh unset it.
+[ -z "${INPUT_TOKEN:-}" ] || echo "$sub" >>"$SHIM_DIR/raw-token.log"
 if [ "$sub" != fetch ]; then
   if [ "$sub" = rev-list ] && [ -n "${FAIL_REV_LIST:-}" ]; then
     echo "fatal: bad object HEAD" >&2
     exit 128
+  fi
+  if [ "$sub" = init ] && [ -n "${FAIL_INIT:-}" ]; then
+    echo "fatal: cannot make the repository: No space left on device" >&2
+    exit 1
   fi
   exec "$REAL_GIT" "$@"
 fi
@@ -150,7 +158,7 @@ EOF
 # the script that runs: the action's own, or a copy of it that differs.
 main="$here/main.sh"
 run_main() {
-  rm -f "$shim_dir"/git.log "$shim_dir"/fetches "$shim_dir"/hung
+  rm -f "$shim_dir"/git.log "$shim_dir"/fetches "$shim_dir"/hung "$shim_dir"/raw-token.log
   status=0
   env -i PATH="$shim_dir:$PATH" HOME="$work/home" TMPDIR="${TMPDIR:-/tmp}" \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
@@ -229,20 +237,22 @@ ${sparse_default}
 [ ! -e "$checkout/other/large.txt" ] || fail "blank lines: a path outside the patterns is on disk"
 echo "ok - empty sparse patterns check out the whole tree; blank lines change nothing"
 
-# The token: in the environment of the fetch and of no other git command, and in
-# neither the output nor anything written under .git.
+# The token: in the environment of the fetch and of no other git command, inherited by
+# none of them as the step's input, and in neither the output nor anything written
+# under .git.
 token=t0k3n-not-a-real-token
 basic="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
 run_main INPUT_TOKEN="$token" || fail "token: $(both)"
 [ "$(grep -c '^fetch 1$' "$shim_dir/git.log")" = 1 ] || fail "token: the fetch lacks it: $(cat "$shim_dir/git.log")"
 [ "$(grep -c ' 1$' "$shim_dir/git.log")" = 1 ] || fail "token: another git command has it: $(cat "$shim_dir/git.log")"
+[ ! -e "$shim_dir/raw-token.log" ] || fail "token: a git command inherited INPUT_TOKEN: $(cat "$shim_dir/raw-token.log")"
 [ -z "$(grep -rF -e "$basic" -e "$token" "$checkout/.git" || true)" ] || fail "token: written under .git"
 if grep -qF -e "$basic" -e "$token" "$work/stdout" "$work/stderr"; then fail "token: in the output"; fi
 echo "ok - the token reaches the fetch alone"
 
 # One failed fetch, then two: each is reported and retried, and the checkout is made.
 run_main FAIL_FETCH=1 || fail "one failure: $(both)"
-grep -qx "::warning title=eager checkout::attempt 1 of 3 to fetch $tip from owner/repo failed (git exited with status 128); trying again" \
+grep -qx "::warning title=eager checkout::attempt 1 of 3 to fetch $tip from owner/repo failed (a command exited with status 128); trying again" \
   "$work/stdout" || fail "one failure: no warning for the attempt: $(both)"
 [ "$(grep -c 'SSL connection timeout' "$work/stderr")" = 1 ] || fail "one failure: git's message: $(both)"
 grep -qx "checked out $tip of owner/repo at .sector7 (attempt 2 of 3)" "$work/stdout" || fail "one failure: summary"
@@ -258,12 +268,25 @@ echo "ok - a failed fetch is retried"
 run_main FAIL_FETCH=99 && fail "give up: succeeded"
 [ "$status" = 1 ] || fail "give up: status $status"
 [ "$(fetches)" = 3 ] || fail "give up: $(fetches) fetches"
-grep -q "^::error title=eager checkout::could not fetch $tip from owner/repo in 3 attempts; the last failed because git exited with status 128. Nothing is checked out at .sector7, so no action from this commit can run.$" \
+grep -q "^::error title=eager checkout::could not fetch $tip from owner/repo in 3 attempts; the last failed because a command exited with status 128. Nothing is checked out at .sector7, so no action from this commit can run.$" \
   "$work/stdout" || fail "give up: no error: $(both)"
 [ "$(grep -c '::error ' "$work/stdout")" = 1 ] || fail "give up: $(grep -c '::error ' "$work/stdout") errors: $(both)"
 [ "$(grep -c '::error ' "$work/stderr")" = 0 ] || fail "give up: an error on stderr, where the runner does not read it: $(both)"
 [ ! -e "$checkout" ] || fail "give up: something is left at .sector7"
 echo "ok - after the last attempt the step fails and leaves no checkout"
+
+# A command that readies the checkout fails: the attempt ends there, before its fetch,
+# and what the command said is in the log, as it is for a failed fetch.
+run_main FAIL_INIT=1 && fail "setup fails: succeeded"
+[ "$status" = 1 ] || fail "setup fails: status $status"
+[ "$(fetches)" = 0 ] || fail "setup fails: $(fetches) fetches ran after git init failed"
+[ "$(grep -c 'No space left on device' "$work/stderr")" = 3 ] ||
+  fail "setup fails: git's message is not in the log once per attempt: $(both)"
+grep -qx "::error title=eager checkout::could not fetch $tip from owner/repo in 3 attempts; the last failed because a command exited with status 1. Nothing is checked out at .sector7, so no action from this commit can run." \
+  "$work/stdout" || fail "setup fails: no error: $(both)"
+[ "$(grep -c '::error ' "$work/stderr")" = 0 ] || fail "setup fails: an error on stderr: $(both)"
+[ ! -e "$checkout" ] || fail "setup fails: something is left at .sector7"
+echo "ok - a command that fails before the fetch ends the attempt"
 
 # A stalled fetch is cut at the deadline, each time.
 started="$(date +%s)"
@@ -317,12 +340,15 @@ rm -f "$checkout"
 echo "ok - a directory or a file that is not a checkout is refused and left alone"
 
 # The failure this action exists for (cavinsresearch/zeus#7549): a fetch that comes
-# back blobless, so that the next command could wait on the network.
+# back blobless. It is refused before the checkout, which is what would wait on the
+# network for a blob.
 run_main FILTER_FETCH=1 && fail "filter: succeeded"
-grep -q "^::error title=eager checkout::the checkout of $tip from owner/repo is a partial clone (remote.origin." \
+grep -q "^::error title=eager checkout::the fetch of $tip from owner/repo made a partial clone (remote.origin." \
   "$work/stdout" || fail "filter: no error: $(both)"
+[ "$(grep -c '^checkout ' "$shim_dir/git.log")" = 0 ] ||
+  fail "filter: the checkout ran before the refusal: $(cat "$shim_dir/git.log")"
 [ ! -e "$checkout" ] || fail "filter: something is left at .sector7"
-echo "ok - a blobless fetch is refused as a partial clone"
+echo "ok - a blobless fetch is refused as a partial clone, before the checkout"
 
 # An object that is not in the repository after the fetch, partial or not.
 run_main LOSE_BLOB="$hidden_blob" && fail "missing object: succeeded"
@@ -391,7 +417,8 @@ echo "ok - a commit that ships no copy of the action is refused"
 
 # A path that is not a plain directory under the workspace: the directory is removed
 # and made again, so `..`, `.` and an absolute path are refused before any git runs.
-for bad in .. . /tmp/eager-checkout; do
+# `./` and `./.` name the workspace itself.
+for bad in .. . ./ ./. .// ././ a/../b a/./b ./.sector7 a//b /tmp/eager-checkout; do
   run_main INPUT_PATH="$bad" && fail "path '$bad': succeeded"
   grep -q "^::error title=eager checkout::path must be a relative directory path under the workspace, not '$bad'.$" \
     "$work/stdout" || fail "path '$bad': no error: $(both)"
@@ -402,9 +429,10 @@ echo "ok - a path outside a directory under the workspace is refused before any 
 # check-workflows.sh holds the workflow files to the step this action replaced: an
 # actions/checkout step refuses nothing but its own `path` input, wherever it sits.
 flows="$work/flows"
-run_check() { # run_check <workflow files>...
+run_check() { # run_check <workflow files>...; the status is in `status`
   status=0
   bash "$here/check-workflows.sh" "$@" >"$work/check-out" 2>"$work/check-err" || status=$?
+  return 0
 }
 mkdir -p "$flows/ok" "$flows/far" "$flows/quoted" "$flows/flow" "$flows/two" "$flows/branch"
 cat >"$flows/ok/nix.yml" <<'EOF'
@@ -423,7 +451,8 @@ cat >"$flows/ok/nix.yml" <<'EOF'
           name: sector7
           path: .sector7
 EOF
-run_check "$flows/ok" || fail "workflows as they should be: status $status: $(cat "$work/check-err")"
+run_check "$flows/ok"
+[ "$status" = 0 ] || fail "workflows as they should be: status $status: $(cat "$work/check-err")"
 cat >"$flows/far/nix.yml" <<'EOF'
       - uses: actions/checkout@v7
         with:
@@ -468,4 +497,49 @@ for case in two branch; do
 done
 echo "ok - the workflow files are held to the step this action replaced, and to one pin"
 
+# A comment line is not a step, an input or a use of the action: the old pattern, or a
+# pin, quoted in one is not a finding. A quoted `uses:` is the action as much as a bare
+# one.
+mkdir -p "$flows/comment" "$flows/quses" "$flows/cpin"
+cat >"$flows/comment/nix.yml" <<'EOF'
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # This step used to check sector7 out too, with path: .sector7 and
+          # sparse-checkout: /.github/actions/. It does not any more.
+      # - uses: actions/checkout@v7
+      #   with:
+      #     path: .sector7
+      - name: check out sector7 at this workflow's commit
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@1111111111111111111111111111111111111111 # main
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+EOF
+run_check "$flows/ok" "$flows/comment"
+[ "$status" = 0 ] || fail "workflows, a comment naming the old pattern: status $status: $(cat "$work/check-err")"
+cat >"$flows/cpin/nix.yml" <<'EOF'
+      # Was: uses: jmmaloney4/sector7/.github/actions/eager-checkout@main
+      - uses: jmmaloney4/sector7/.github/actions/eager-checkout@1111111111111111111111111111111111111111 # main
+EOF
+run_check "$flows/ok" "$flows/cpin"
+[ "$status" = 0 ] || fail "workflows, a commented-out pin: status $status: $(cat "$work/check-err")"
+cat >"$flows/quses/nix.yml" <<'EOF'
+      - uses: "actions/checkout@v7"
+        with:
+          path: .sector7
+      - uses: 'actions/checkout@v7'
+        with:
+          path: .sector7
+      - uses: jmmaloney4/sector7/.github/actions/eager-checkout@1111111111111111111111111111111111111111 # main
+EOF
+run_check "$flows/ok" "$flows/quses"
+[ "$status" = 1 ] || fail "workflows, a quoted uses: status $status"
+[ "$(grep -c 'actions/checkout checks sector7 out at .sector7' "$work/check-err")" = 2 ] ||
+  fail "workflows, a quoted uses: $(cat "$work/check-err")"
+for line in 3 6; do
+  grep -q "^$flows/quses/nix.yml:${line}: actions/checkout checks sector7 out at .sector7" "$work/check-err" ||
+    fail "workflows, a quoted uses: no refusal at line ${line}: $(cat "$work/check-err")"
+done
+echo "ok - a comment line is not read as a step, an input or a pin, and a quoted uses is"
 echo "ok"
