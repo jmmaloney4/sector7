@@ -1,0 +1,35 @@
+name: 'Eager checkout'
+description: 'Check out one commit with every object it names already fetched, so no later step can wait on the network for an object. One depth-1 fetch with no blob filter, under a deadline, retried three times; after that the step fails and leaves no checkout behind. With the defaults it is the .sector7 checkout of a reusable workflow: only /.github/actions/ lands on disk, from the commit the caller pinned.'
+inputs:
+  repository:
+    description: 'Repository to check out, as owner/repo'
+    required: true
+  ref:
+    description: 'Full commit SHA to check out. A branch or tag name is refused: it can move while the job runs.'
+    required: true
+  path:
+    description: 'Directory of the checkout, a relative path under the workspace'
+    required: false
+    default: '.sector7'
+  sparse-checkout:
+    description: 'Sparse-checkout patterns (non-cone mode), one per line. Only these paths land on disk; every object is fetched either way. Empty checks out the whole tree.'
+    required: false
+    default: '/.github/actions/'
+  token:
+    description: 'Token with read access to the repository. It is given to the one fetch and written nowhere on disk.'
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: "composite"
+  steps:
+    - shell: bash
+      # A caller's `defaults.run.working-directory` reaches composite steps too; `path`
+      # is relative to the workspace whatever it says.
+      working-directory: ${{ github.workspace }}
+      env:
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_REF: ${{ inputs.ref }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_SPARSE_CHECKOUT: ${{ inputs.sparse-checkout }}
+        INPUT_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/main.sh"
