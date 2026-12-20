@@ -329,15 +329,28 @@
         # eager-checkout: the `.sector7` checkout of every reusable workflow is the
         # workflow's commit with every object fetched, a failed fetch is retried under
         # a deadline, and nothing is left for the next step when it fails
-        # (cavinsresearch/zeus#7549).
+        # (cavinsresearch/zeus#7549). The workflows pin the action by SHA, so the
+        # check also holds them to the step it replaced and to one commit of it.
         checks.gha-eager-checkout =
           pkgs.runCommand "gha-eager-checkout" {
             nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.git];
             CHECKOUT_ACTION = "${./.github/actions/eager-checkout}";
+            WORKFLOWS = "${./.github/workflows}";
           } ''
             set -euo pipefail
             bash -n "$CHECKOUT_ACTION/main.sh"
             bash "$CHECKOUT_ACTION/test-main.sh"
+            # actions/checkout into .sector7 is the blobless clone this action replaced.
+            if grep -R -A4 'uses: actions/checkout@' "$WORKFLOWS" | grep -q 'path: .sector7$'; then
+              echo "a workflow checks sector7 out with actions/checkout again (cavinsresearch/zeus#7549)" >&2
+              exit 1
+            fi
+            pins="$(grep -h -o -R 'eager-checkout@[0-9a-f]\{40\}' "$WORKFLOWS" | sort -u)"
+            if [ -z "$pins" ] || [ "$(printf '%s\n' "$pins" | wc -l)" != 1 ]; then
+              echo "the workflows must pin exactly one commit of eager-checkout; found:" >&2
+              printf '%s\n' "$pins" >&2
+              exit 1
+            fi
             touch $out
           '';
 

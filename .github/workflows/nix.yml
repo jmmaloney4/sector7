@@ -150,14 +150,12 @@ jobs:
       # pin on the workflow pins every action it runs (zeus#5442). Keep this
       # after any default-path checkout: that one cleans the workspace.
       - name: check out sector7 at this workflow's commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Pinned by SHA, so it lags this file by one commit until Renovate
+        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .sector7
-          sparse-checkout: /.github/actions/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - uses: ./.sector7/.github/actions/nix-setup
         with:
           runs-on: ${{ (inputs.priority-runs-on || inputs.runs-on) }}
@@ -268,14 +266,12 @@ jobs:
       # pin on the workflow pins every action it runs (zeus#5442). Keep this
       # after any default-path checkout: that one cleans the workspace.
       - name: check out sector7 at this workflow's commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Pinned by SHA, so it lags this file by one commit until Renovate
+        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .sector7
-          sparse-checkout: /.github/actions/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
@@ -308,14 +304,12 @@ jobs:
       # pin on the workflow pins every action it runs (zeus#5442). Keep this
       # after any default-path checkout: that one cleans the workspace.
       - name: check out sector7 at this workflow's commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Pinned by SHA, so it lags this file by one commit until Renovate
+        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .sector7
-          sparse-checkout: /.github/actions/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
@@ -376,14 +370,12 @@ jobs:
       # Runs this workflow's own commit of the action, so it never lags this file
       # the way the pinned push-nix-image.yml above does (zeus#5442).
       - name: check out sector7 at this workflow's commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Pinned by SHA, so it lags this file by one commit until Renovate
+        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .sector7
-          sparse-checkout: /.github/actions/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - uses: ./.sector7/.github/actions/nix-setup
         with:
           runs-on: ${{ inputs.runs-on }}
@@ -425,14 +417,12 @@ jobs:
     runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
     steps:
       - name: check out sector7 at this workflow's commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Pinned by SHA, so it lags this file by one commit until Renovate
+        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .sector7
-          sparse-checkout: /.github/actions/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - name: Fail unless every nix job succeeded or was skipped and nothing was deferred
         env:
           NEEDS: ${{ toJSON(needs) }}
