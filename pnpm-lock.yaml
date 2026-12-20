@@ -43,8 +43,8 @@ importers:
         specifier: 4.35.2
         version: 4.35.2(typescript@6.0.3)
       '@pulumi/pulumi':
-        specifier: 3.280.0
-        version: 3.280.0(typescript@6.0.3)
+        specifier: 3.281.0
+        version: 3.281.0(typescript@6.0.3)
       '@pulumi/random':
         specifier: 4.21.6
         version: 4.21.6(typescript@6.0.3)
@@ -406,8 +406,8 @@ packages:
   '@pulumi/kubernetes@4.35.2':
     resolution: {integrity: sha512-yeyzQWCkCMorkO+seHvI/T3LMvNcOCmuVg+qVB1/szbQvO2BJ0KxUbAk7gtvGHomG5dAK5yqRGZjvWjHGBuOhg==}
 
-  '@pulumi/pulumi@3.280.0':
-    resolution: {integrity: sha512-pbY/etNqDail4iyjhPZKQ/M+VWtnmVEugPbHHgik48OPk0wBo1TDe2H7DilykYfKsMvCd2l02s29xWu7/Bnrcw==}
+  '@pulumi/pulumi@3.281.0':
+    resolution: {integrity: sha512-dW0N0Iuv/4ucaxckt+9px1rYO1O+Xf43uNTqBk4Rc3ssKd6wfwoSMYOpg6JZ+Dp9tYFwStv18yf9c9hei8zPhA==}
     engines: {node: '>=22'}
     peerDependencies:
       ts-node: '>= 7.0.1 < 12'
@@ -973,10 +973,6 @@ packages:
 
   minimatch@11.0.13:
     resolution: {integrity: sha512-TWcAlkmh2ownNpGJH476QHAIPg4OOf/tp1RsGS6xsvdc9xmrhRvImOZamqTrcW6z22e/DAuMnGwGPS0loIE88w==}
-    engines: {node: 20 || >=22}
-
-  minimatch@11.0.8:
-    resolution: {integrity: sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==}
     engines: {node: 20 || >=22}
 
   minimist@1.2.8:
@@ -1628,7 +1624,7 @@ snapshots:
 
   '@pulumi/cloudflare@6.25.0(typescript@6.0.3)':
     dependencies:
-      '@pulumi/pulumi': 3.280.0(typescript@6.0.3)
+      '@pulumi/pulumi': 3.281.0(typescript@6.0.3)
     transitivePeerDependencies:
       - supports-color
       - ts-node
@@ -1636,7 +1632,7 @@ snapshots:
 
   '@pulumi/command@1.3.0(typescript@6.0.3)':
     dependencies:
-      '@pulumi/pulumi': 3.280.0(typescript@6.0.3)
+      '@pulumi/pulumi': 3.281.0(typescript@6.0.3)
     transitivePeerDependencies:
       - supports-color
       - ts-node
@@ -1644,7 +1640,7 @@ snapshots:
 
   '@pulumi/gcp@9.37.7(typescript@6.0.3)':
     dependencies:
-      '@pulumi/pulumi': 3.280.0(typescript@6.0.3)
+      '@pulumi/pulumi': 3.281.0(typescript@6.0.3)
       '@types/express': 4.17.25
     transitivePeerDependencies:
       - supports-color
@@ -1653,7 +1649,7 @@ snapshots:
 
   '@pulumi/kubernetes@4.35.2(typescript@6.0.3)':
     dependencies:
-      '@pulumi/pulumi': 3.280.0(typescript@6.0.3)
+      '@pulumi/pulumi': 3.281.0(typescript@6.0.3)
       glob: 14.0.6
       shell-quote: 1.8.3
     transitivePeerDependencies:
@@ -1661,7 +1657,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/pulumi@3.280.0(typescript@6.0.3)':
+  '@pulumi/pulumi@3.281.0(typescript@6.0.3)':
     dependencies:
       '@grpc/grpc-js': 1.14.3
       '@logdna/tail-file': 2.2.0
@@ -1694,7 +1690,7 @@ snapshots:
 
   '@pulumi/random@4.21.6(typescript@6.0.3)':
     dependencies:
-      '@pulumi/pulumi': 3.280.0(typescript@6.0.3)
+      '@pulumi/pulumi': 3.281.0(typescript@6.0.3)
     transitivePeerDependencies:
       - supports-color
       - ts-node
@@ -2084,7 +2080,7 @@ snapshots:
 
   glob@14.0.6:
     dependencies:
-      minimatch: 11.0.8
+      minimatch: 11.0.13
       minipass: 7.1.3
       path-scurry: 3.0.0
 
@@ -2174,11 +2170,6 @@ snapshots:
   mimic-fn@2.1.0: {}
 
   minimatch@11.0.13:
-    dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.0
-      brace-expansion: 5.0.13
-
-  minimatch@11.0.8:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.13
