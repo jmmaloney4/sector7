@@ -12,6 +12,14 @@ fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
+# copy_action <directory>: a copy of this action that can be changed and removed. The
+# directory it comes from may be read-only, as a Nix store path is, and `cp -R` keeps
+# that.
+copy_action() {
+  mkdir -p "$1"
+  cp -R "$here/." "$1/"
+  chmod -R u+w "$1"
+}
 
 # The fixture never reads a config of the machine running the tests.
 export HOME="$work/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -32,7 +40,7 @@ printf 'name: example\n' >"$seed/.github/actions/example/action.yml"
 printf 'outside the sparse patterns\n' >"$seed/other/large.txt"
 # The commit ships this action, as sector7's commits do: the last check of main.sh
 # holds the copy that runs and the commit's equal.
-cp -R "$here" "$seed/.github/actions/eager-checkout"
+copy_action "$seed/.github/actions/eager-checkout"
 git -C "$seed" add -A
 git -C "$seed" commit -q -m first
 first="$(git -C "$seed" rev-parse HEAD)"
@@ -335,8 +343,7 @@ run_main INPUT_SPARSE_CHECKOUT='/.github/actions/example/' || fail "narrow patte
 echo "ok - the comparison with the commit does not read the disk"
 
 # File modes are not compared: the runner may not keep the executable bit.
-mkdir -p "$work/mode"
-cp -R "$here" "$work/mode/eager-checkout"
+copy_action "$work/mode/eager-checkout"
 chmod +x "$work/mode/eager-checkout/action.yml"
 main="$work/mode/eager-checkout/main.sh"
 run_main || fail "file modes: $(both)"
@@ -348,9 +355,8 @@ echo "ok - file modes are not compared"
 # own: the action knows where it lives in the repository, and reads nothing of that
 # from the directory.
 runner_copy="$work/_actions/jmmaloney4/sector7/$tip/.github/actions/eager-checkout"
-mkdir -p "${runner_copy}" "$work/run"
-cp -R "$here/." "${runner_copy}/"
-cp -R "$here/." "$work/run/"
+copy_action "${runner_copy}"
+copy_action "$work/run"
 for copy in "${runner_copy}" "$work/run"; do
   main="$copy/main.sh"
   run_main || fail "running copy at $copy: $(both)"
@@ -361,8 +367,7 @@ echo "ok - the comparison holds whatever the directory of the running copy is ca
 
 # A workflow whose pin of the action is another commit of it: the copy that runs is
 # not the one the commit ships.
-mkdir -p "$work/stale"
-cp -R "$here" "$work/stale/eager-checkout"
+copy_action "$work/stale/eager-checkout"
 printf '\n# one more line than the commit has\n' >>"$work/stale/eager-checkout/main.sh"
 main="$work/stale/eager-checkout/main.sh"
 run_main && fail "stale pin: succeeded"
