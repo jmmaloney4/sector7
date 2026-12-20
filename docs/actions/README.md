@@ -202,10 +202,10 @@ Every reusable workflow here checks sector7 out at `.sector7` before it runs its
 
 - One `git fetch --depth=1` of the commit with no filter, so the commit, its trees and all of its blobs arrive together (about 1 MB for sector7), under a 120 s deadline. Three attempts, 5 s and then 15 s apart: 6 min 20 s at the worst, against the 5 min the old step spent on one unbounded call.
 - The same sparse layout as before: only `/.github/actions/` lands on disk. That stays on purpose, because `nix-setup/resolve-attic-client.sh` builds the patched attic client from `flake.nix` when the checkout has one and takes nixpkgs' when it does not.
-- Then three checks, each failing the step and removing the checkout: HEAD is the requested commit; the repository is not a partial clone; a walk over every object of the commit (`git rev-list --objects --missing=print`) finds none missing.
-- `ref` must be a full commit SHA. A branch or tag name is refused before any fetch.
+- Then four checks, each failing the step and removing the checkout: HEAD is the requested commit; the repository is not a partial clone; a walk over every object of the commit (`git rev-list --objects --missing=print`) finds none missing; and the copy of the action that ran is the one the commit ships, file for file (below).
+- `ref` must be a full commit SHA and `path` a directory path under the workspace. Both are refused before any fetch, and so is a file, or a directory that is not a git checkout, already at `path`: it is left alone. A checkout there is replaced.
 - The token (`github.token` by default) is an environment variable of the one fetch process and is written nowhere under `.git`. sector7 is public, so any valid token reads it.
-- When the step fails, nothing is left at `path`, and the error says so.
+- When the step fails, nothing is left at `path`, and the error says so. The error is a workflow command on stdout, where the runner reads it, so it is also an annotation on the step.
 
 Inputs:
 
@@ -225,7 +225,9 @@ The workflows reference the action by SHA, because a step's `uses:` takes no exp
     ref: ${{ job.workflow_sha }}
 ```
 
-So the pin lags the workflow file by one commit, as the `push-nix-image.yml` pin in `nix.yml` does, until Renovate bumps it. A change to the action therefore needs the pin moved to the commit that carries the change, in the commit after it. `checks.gha-eager-checkout` runs the action's tests (`test-main.sh`, against local `file://` origins) and fails if a workflow checks sector7 out with `actions/checkout` again, or if the workflows pin more than one commit of the action.
+So the pin lags the workflow file by one commit, as the `push-nix-image.yml` pin in `nix.yml` does, until Renovate bumps it. A change to the action therefore goes as two commits in one pull request: the action's change, then the workflows re-pinned to that commit. The action holds the two together. Its last check compares the copy that ran (`GITHUB_ACTION_PATH`) with `.github/actions/eager-checkout` in the checked-out commit, as git blob hashes and paths, so a workflow still pinned to another commit of the action fails its first step. A change to the action then cannot reach `main` without having run in a job.
+
+`checks.gha-eager-checkout` runs the action's tests (`test-main.sh`, against local `file://` origins) and `check-workflows.sh`, which fails if an `actions/checkout` step in a workflow file has `path: .sector7` again, or if the workflows do not use one commit of the action.
 
 ### 📦 `pnpm.yml`
 

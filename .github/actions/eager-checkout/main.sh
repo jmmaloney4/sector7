@@ -22,8 +22,10 @@ attempts=3
 deadline_seconds=120
 backoff_seconds=(5 15)
 
+# The runner reads workflow commands from stdout alone: on stderr an error is text
+# in the log, and no annotation.
 fail() {
-  echo "::error title=eager checkout::$*" >&2
+  echo "::error title=eager checkout::$*"
   exit 1
 }
 
@@ -32,20 +34,26 @@ fail_checkout() {
   fail "$*"
 }
 
-[[ "${repository}" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ]] ||
+[[ ${repository} =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ]] ||
   fail "repository must be owner/repo, not '${repository}'."
 # A branch or tag moves under a job that runs for hours, and the checks below
 # compare HEAD with it, so only a commit will do.
-[[ "${ref}" =~ ^[0-9a-f]{40}$ ]] ||
+[[ ${ref} =~ ^[0-9a-f]{40}$ ]] ||
   fail "ref must be a full commit SHA (40 hex characters), not '${ref}'."
 # The directory is removed and made again below, so it is a plain path under the
 # workspace: the workspace itself, its parent and anything outside it are refused.
-[[ "${path}" =~ ^[[:alnum:]_.-]+(/[[:alnum:]_.-]+)*/?$ && "${path}" != *..* && "${path}" != "." ]] ||
+[[ ${path} =~ ^[[:alnum:]_.-]+(/[[:alnum:]_.-]+)*/?$ && ${path} != *..* && ${path} != "." ]] ||
   fail "path must be a relative directory path under the workspace, not '${path}'."
 
 server="${GITHUB_SERVER_URL:-https://github.com}"
 url="${server}/${repository}"
 dir="${GITHUB_WORKSPACE:?}/${path}"
+
+# The copy of this action that is running, and where it lives in the repository it
+# checks out. The last check holds the two equal.
+action_path="${GITHUB_ACTION_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+[ -d "${action_path}" ] || fail "the directory of this action, '${action_path}', is not there."
+in_repository=".github/actions/$(basename "${action_path}")"
 
 # The token reaches the one fetch process and nothing else: it is an environment
 # variable of that process, and is written nowhere under .git.
@@ -62,7 +70,7 @@ fi
 # Only a directory this action created is replaced: one that is empty or holds a
 # git checkout. Anything else at `path` is left alone and named.
 if [ -e "${dir}" ]; then
-  { [ -d "${dir}/.git" ] || [ -z "$(ls -A "${dir}")" ]; } ||
+  { [ -d "${dir}" ] && { [ -d "${dir}/.git" ] || [ -z "$(ls -A "${dir}")" ]; }; } ||
     fail "${path} exists and is not a git checkout; this action replaces only a checkout, so nothing was touched."
   rm -rf -- "${dir}"
 fi
@@ -79,22 +87,19 @@ fetch_pin() {
 
 succeeded=false
 for ((attempt = 1; attempt <= attempts; attempt++)); do
-  errors="$(mktemp)"
-  if fetch_pin 2>"${errors}"; then
-    rm -f -- "${errors}"
+  status=0
+  errors="$(fetch_pin 2>&1)" || status=$?
+  if [ "${status}" = 0 ]; then
     succeeded=true
     break
-  else
-    status=$?
   fi
-  cat "${errors}" >&2
-  rm -f -- "${errors}"
+  [ -z "${errors}" ] || printf '%s\n' "${errors}" >&2
   case "${status}" in
-    124) reason="it did not finish within ${deadline_seconds} s" ;;
-    137) reason="it was still running ${deadline_seconds} s after being told to stop" ;;
-    *) reason="git exited with status ${status}" ;;
+  124) reason="it did not finish within ${deadline_seconds} s" ;;
+  137) reason="it was still running ${deadline_seconds} s after being told to stop" ;;
+  *) reason="git exited with status ${status}" ;;
   esac
-  if (( attempt < attempts )); then
+  if ((attempt < attempts)); then
     echo "::warning title=eager checkout::attempt ${attempt} of ${attempts} to fetch ${ref} from ${repository} failed (${reason}); trying again"
     sleep "${backoff_seconds[attempt - 1]}"
   fi
@@ -106,15 +111,17 @@ fi
 # The same sparse layout actions/checkout's non-cone mode leaves: only these
 # paths land on disk, while every object stays in the pack.
 if [ -n "${sparse}" ]; then
-  git -C "${dir}" config core.sparseCheckout true
-  mkdir -p -- "${dir}/.git/info"
-  sed '/^$/d' >"${dir}/.git/info/sparse-checkout" <<<"${sparse}"
+  {
+    git -C "${dir}" config core.sparseCheckout true &&
+      mkdir -p -- "${dir}/.git/info" &&
+      sed '/^$/d' >"${dir}/.git/info/sparse-checkout" <<<"${sparse}"
+  } || fail_checkout "the sparse-checkout patterns could not be written at ${path}."
 fi
 git -C "${dir}" -c advice.detachedHead=false checkout -q --force --detach "${ref}" ||
   fail_checkout "git could not check out ${ref} at ${path}."
 
-# Three checks, each a way the next step could otherwise run from the wrong thing.
-head="$(git -C "${dir}" rev-parse HEAD)"
+# Four checks, each a way the next step could otherwise run from the wrong thing.
+head="$(git -C "${dir}" rev-parse HEAD)" || fail_checkout "git could not read HEAD at ${path}."
 [ "${head}" = "${ref}" ] ||
   fail_checkout "${path} is at ${head}, not the requested ${ref} of ${repository}."
 
@@ -130,8 +137,30 @@ partial="$(git -C "${dir}" config --local --name-only \
 # every tree and blob of the commit, the ones left off disk included.
 objects="$(git -C "${dir}" rev-list --objects --no-object-names --missing=print HEAD)" ||
   fail_checkout "git could not walk the objects of ${ref} at ${path}."
-missing="$(printf '%s\n' "${objects}" | grep -c '^?' || true)"
+missing="$(printf '%s\n' "${objects}" | grep -c '^[?]' || true)"
 [ "${missing}" = 0 ] ||
   fail_checkout "${missing} object(s) of ${ref} from ${repository} are missing, so the checkout at ${path} was removed."
+
+# A `uses:` names no expression, and this action has to exist before the checkout
+# that would bring it, so the workflows pin an earlier commit of it. The copy that
+# is running and the commit's own are held equal, file for file: otherwise the job
+# runs two commits' actions at once, and a change to the action reaches main without
+# ever having run in a job. Both lists are "<blob> <path>", read from the commit and
+# from the running copy, so neither the sparse patterns nor file modes come into it.
+running="$(
+  cd "${action_path}" || exit 1
+  while IFS= read -r file; do
+    printf '%s %s\n' "$(git hash-object --no-filters "${file}")" "${file}"
+  done < <(find . -type f | sed 's|^\./||' | LC_ALL=C sort) | LC_ALL=C sort
+)"
+tree="$(git -C "${dir}" ls-tree -r HEAD -- "${in_repository}")" ||
+  fail_checkout "git could not list ${in_repository} in ${ref} at ${path}."
+shipped="$(
+  paste -d' ' \
+    <(cut -f1 <<<"${tree}" | cut -d' ' -f3) \
+    <(cut -f2 <<<"${tree}" | sed "s|^${in_repository}/||") | LC_ALL=C sort
+)"
+[ -n "${running}" ] && [ "${running}" = "${shipped}" ] ||
+  fail_checkout "the workflows pin a commit of this action whose files are not the ones in ${ref} of ${repository} at ${in_repository}. The checkout at ${path} was removed: commit the action's change first, then pin that commit in the workflows."
 
 echo "checked out ${ref} of ${repository} at ${path} (attempt ${attempt} of ${attempts})"

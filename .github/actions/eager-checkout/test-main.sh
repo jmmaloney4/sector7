@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Tests for main.sh against local `file://` origins: the checkout is complete and
-# sparse, a failed fetch is retried and then fails loudly, a stalled fetch is cut at
-# the deadline, and the token reaches the fetch alone. Needs bash, coreutils and git.
+# Tests for main.sh and check-workflows.sh. Against local `file://` origins, the
+# checkout is complete and sparse, a failed fetch is retried and then fails loudly, a
+# stalled fetch is cut at the deadline, the token reaches the fetch alone, and the copy
+# of the action that ran is the one the commit ships. check-workflows.sh finds a step's
+# input wherever it sits in the step. Needs bash, coreutils, findutils, gawk, sed and git.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
@@ -28,6 +30,9 @@ git init -q -b main "$seed"
 mkdir -p "$seed/.github/actions/example" "$seed/other"
 printf 'name: example\n' >"$seed/.github/actions/example/action.yml"
 printf 'outside the sparse patterns\n' >"$seed/other/large.txt"
+# The commit ships this action, as sector7's commits do: the last check of main.sh
+# holds the copy that runs and the commit's equal.
+cp -R "$here" "$seed/.github/actions/eager-checkout"
 git -C "$seed" add -A
 git -C "$seed" commit -q -m first
 first="$(git -C "$seed" rev-parse HEAD)"
@@ -36,9 +41,15 @@ git -C "$seed" commit -q -am second
 tip="$(git -C "$seed" rev-parse HEAD)"
 hidden_blob="$(git -C "$seed" rev-parse "$tip:other/large.txt")"
 git -C "$seed" push -q "$origin" main
+# A commit that ships no copy of the action.
+git -C "$seed" rm -r -q .github/actions/eager-checkout
+git -C "$seed" commit -q -m third
+without="$(git -C "$seed" rev-parse HEAD)"
+git -C "$seed" push -q "$origin" main
+# A commit the origin does not have.
 printf 'never pushed\n' >"$seed/other/never-pushed.txt"
 git -C "$seed" add -A
-git -C "$seed" commit -q -m third
+git -C "$seed" commit -q -m fourth
 unpushed="$(git -C "$seed" rev-parse HEAD)"
 
 # The workflows pass repository and ref alone, so the sparse patterns the checkout
@@ -48,9 +59,14 @@ sparse_default="$(sed -n "s/^ *default: '\(.*\)'$/\1/p" <<<"$sparse_default")"
 [ -n "$sparse_default" ] || fail "no default for sparse-checkout in action.yml"
 
 checkout="$work/ws/.sector7"
-real_git="$(command -v git)"
 shim_dir="$work/bin"
-export REAL_GIT="$real_git" REAL_TIMEOUT="$(command -v timeout)" REAL_SLEEP="$(command -v sleep)"
+real_git=
+real_git="$(command -v git)"
+real_timeout=
+real_timeout="$(command -v timeout)"
+real_sleep=
+real_sleep="$(command -v sleep)"
+export REAL_GIT="$real_git" REAL_TIMEOUT="$real_timeout" REAL_SLEEP="$real_sleep"
 
 shim() { # shim <name>: $shim_dir/<name> is bash running the script on stdin
   # An absolute shebang: the Nix build sandbox has no /usr/bin/env.
@@ -91,8 +107,9 @@ if [ -n "${LOSE_BLOB:-}" ]; then
   "$REAL_GIT" "$@" || exit
   prev=
   for arg in "$@"; do [ "$prev" != -C ] || { dir="$arg"; break; }; prev="$arg"; done
-  "$REAL_GIT" -C "$dir" unpack-objects -q <"$dir"/.git/objects/pack/pack-*.pack
-  rm -f "$dir"/.git/objects/pack/"pack-"*
+  pack="$dir/.git/objects/pack"
+  "$REAL_GIT" -C "$dir" unpack-objects -q <"$pack/pack-"*.pack
+  rm -f "$pack/pack-"*
   rm -f "$dir/.git/objects/${LOSE_BLOB:0:2}/${LOSE_BLOB:2}"
   exit 0
 fi
@@ -121,7 +138,9 @@ exec "$REAL_TIMEOUT" "${args[@]}"
 EOF
 
 # run_main [VAR=value ...]: main.sh with a clean environment and only the shims
-# added to PATH. Its output is in stdout and stderr, its status in status.
+# added to PATH. Its output is in stdout and stderr, its status in status. `main` is
+# the script that runs: the action's own, or a copy of it that differs.
+main="$here/main.sh"
 run_main() {
   rm -f "$shim_dir"/git.log "$shim_dir"/fetches "$shim_dir"/hung
   status=0
@@ -130,7 +149,7 @@ run_main() {
     GITHUB_WORKSPACE="$work/ws" GITHUB_SERVER_URL="file://$work/host" \
     SHIM_DIR="$shim_dir" REAL_GIT="$REAL_GIT" REAL_TIMEOUT="$REAL_TIMEOUT" REAL_SLEEP="$REAL_SLEEP" \
     INPUT_REPOSITORY=owner/repo INPUT_REF="$tip" INPUT_SPARSE_CHECKOUT="$sparse_default" \
-    "$@" bash "$here/main.sh" >"$work/stdout" 2>"$work/stderr" || status=$?
+    "$@" bash "$main" >"$work/stdout" 2>"$work/stderr" || status=$?
   return "$status"
 }
 both() { cat "$work/stdout" "$work/stderr"; }
@@ -224,12 +243,14 @@ grep -qx "checked out $tip of owner/repo at .sector7 (attempt 3 of 3)" "$work/st
 echo "ok - a failed fetch is retried"
 
 # Every fetch fails: three attempts, then the step fails, and nothing is left behind.
+# The error is a workflow command on stdout, so the runner makes an annotation of it.
 run_main FAIL_FETCH=99 && fail "give up: succeeded"
 [ "$status" = 1 ] || fail "give up: status $status"
 [ "$(fetches)" = 3 ] || fail "give up: $(fetches) fetches"
 grep -q "^::error title=eager checkout::could not fetch $tip from owner/repo in 3 attempts; the last failed because git exited with status 128. Nothing is checked out at .sector7, so no action from this commit can run.$" \
-  "$work/stderr" || fail "give up: no error: $(both)"
-[ "$(grep -c '::error ' "$work/stderr")" = 1 ] || fail "give up: $(grep -c '::error ' "$work/stderr") errors: $(both)"
+  "$work/stdout" || fail "give up: no error: $(both)"
+[ "$(grep -c '::error ' "$work/stdout")" = 1 ] || fail "give up: $(grep -c '::error ' "$work/stdout") errors: $(both)"
+[ "$(grep -c '::error ' "$work/stderr")" = 0 ] || fail "give up: an error on stderr, where the runner does not read it: $(both)"
 [ ! -e "$checkout" ] || fail "give up: something is left at .sector7"
 echo "ok - after the last attempt the step fails and leaves no checkout"
 
@@ -237,10 +258,13 @@ echo "ok - after the last attempt the step fails and leaves no checkout"
 started="$(date +%s)"
 run_main HANG_FETCH=1 && fail "deadline: succeeded"
 [ "$status" = 1 ] || fail "deadline: status $status"
-elapsed=$(( $(date +%s) - started ))
+elapsed=$(($(date +%s) - started))
 [ "$elapsed" -lt 30 ] || fail "deadline: ${elapsed} s"
 [ "$(fetches)" = 3 ] || fail "deadline: $(fetches) fetches"
-[ "$(grep -c 'did not finish within 120 s' "$work/stderr")" = 1 ] || fail "deadline: the error names no deadline: $(both)"
+[ "$(grep -c '^::error title=eager checkout::could not fetch .*did not finish within 120 s' "$work/stdout")" = 1 ] ||
+  fail "deadline: the error names no deadline: $(both)"
+[ "$(grep -c '^::warning title=eager checkout::attempt [12] of 3 .*did not finish within 120 s' "$work/stdout")" = 2 ] ||
+  fail "deadline: the warnings name no deadline: $(both)"
 [ "$(sort -u "$shim_dir/hung" | wc -l)" = 3 ] || fail "deadline: $(sort -u "$shim_dir/hung" | wc -l) fetches stalled"
 while read -r pid; do
   [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || fail "deadline: fetch $pid is still running"
@@ -250,7 +274,7 @@ echo "ok - a stalled fetch is cut at the deadline"
 
 # A commit the origin does not have.
 run_main INPUT_REF="$unpushed" && fail "unpushed: succeeded"
-grep -q "^::error title=eager checkout::could not fetch $unpushed from owner/repo in 3 attempts" "$work/stderr" ||
+grep -q "^::error title=eager checkout::could not fetch $unpushed from owner/repo in 3 attempts" "$work/stdout" ||
   fail "unpushed: no error: $(both)"
 [ ! -e "$checkout" ] || fail "unpushed: something is left at .sector7"
 echo "ok - a commit the origin does not have fails loudly"
@@ -260,50 +284,165 @@ echo "ok - a commit the origin does not have fails loudly"
 # A branch name for ref.
 run_main INPUT_REF=main && fail "branch name: succeeded"
 grep -qx "::error title=eager checkout::ref must be a full commit SHA (40 hex characters), not 'main'." \
-  "$work/stderr" || fail "branch name: no error: $(both)"
+  "$work/stdout" || fail "branch name: no error: $(both)"
 [ ! -e "$shim_dir/git.log" ] || fail "branch name: git ran: $(cat "$shim_dir/git.log")"
 echo "ok - a branch name for ref is refused before any fetch"
 
-# A directory that is not a checkout is left alone.
+# A directory that is not a checkout is left alone, and so is a file.
 mkdir -p "$checkout"
 printf 'keep\n' >"$checkout/keep.txt"
 run_main && fail "directory in the way: succeeded"
 grep -q "^::error title=eager checkout::.sector7 exists and is not a git checkout; this action replaces only a checkout, so nothing was touched.$" \
-  "$work/stderr" || fail "directory in the way: no error: $(both)"
+  "$work/stdout" || fail "directory in the way: no error: $(both)"
 [ "$(cat "$checkout/keep.txt")" = keep ] || fail "directory in the way: the directory was touched"
 rm -rf "$checkout"
-echo "ok - a directory that is not a checkout is refused and left alone"
+printf 'keep\n' >"$checkout"
+run_main && fail "file in the way: succeeded"
+grep -q "^::error title=eager checkout::.sector7 exists and is not a git checkout; this action replaces only a checkout, so nothing was touched.$" \
+  "$work/stdout" || fail "file in the way: no error: $(both)"
+[ "$(cat "$checkout")" = keep ] || fail "file in the way: the file was touched"
+[ ! -e "$shim_dir/git.log" ] || fail "file in the way: git ran: $(cat "$shim_dir/git.log")"
+rm -f "$checkout"
+echo "ok - a directory or a file that is not a checkout is refused and left alone"
 
 # The failure this action exists for (cavinsresearch/zeus#7549): a fetch that comes
 # back blobless, so that the next command could wait on the network.
 run_main FILTER_FETCH=1 && fail "filter: succeeded"
 grep -q "^::error title=eager checkout::the checkout of $tip from owner/repo is a partial clone (remote.origin." \
-  "$work/stderr" || fail "filter: no error: $(both)"
+  "$work/stdout" || fail "filter: no error: $(both)"
 [ ! -e "$checkout" ] || fail "filter: something is left at .sector7"
 echo "ok - a blobless fetch is refused as a partial clone"
 
 # An object that is not in the repository after the fetch, partial or not.
 run_main LOSE_BLOB="$hidden_blob" && fail "missing object: succeeded"
 grep -qx "::error title=eager checkout::1 object(s) of $tip from owner/repo are missing, so the checkout at .sector7 was removed." \
-  "$work/stderr" || fail "missing object: no error: $(both)"
+  "$work/stdout" || fail "missing object: no error: $(both)"
 [ ! -e "$checkout" ] || fail "missing object: something is left at .sector7"
 echo "ok - a checkout with a missing object is refused and removed"
 
 # A walk that fails is not read as a walk that found nothing missing.
 run_main FAIL_REV_LIST=1 && fail "walk fails: succeeded"
-grep -q "^::error title=eager checkout::git could not walk the objects of $tip at .sector7." "$work/stderr" ||
+grep -q "^::error title=eager checkout::git could not walk the objects of $tip at .sector7." "$work/stdout" ||
   fail "walk fails: no error: $(both)"
 [ ! -e "$checkout" ] || fail "walk fails: something is left at .sector7"
 echo "ok - a failed walk over the objects refuses the checkout"
+
+# The copy of the action that ran is the one the commit ships. The commit is read,
+# not the disk: a sparse pattern that leaves the action off disk changes nothing.
+run_main INPUT_SPARSE_CHECKOUT='/.github/actions/example/' || fail "narrow patterns: $(both)"
+[ -f "$checkout/.github/actions/example/action.yml" ] || fail "narrow patterns: the example is not on disk"
+[ ! -e "$checkout/.github/actions/eager-checkout" ] || fail "narrow patterns: the action is on disk"
+echo "ok - the comparison with the commit does not read the disk"
+
+# File modes are not compared: the runner may not keep the executable bit.
+mkdir -p "$work/mode"
+cp -R "$here" "$work/mode/eager-checkout"
+chmod +x "$work/mode/eager-checkout/action.yml"
+main="$work/mode/eager-checkout/main.sh"
+run_main || fail "file modes: $(both)"
+[ "$(git -C "$checkout" rev-parse HEAD)" = "$tip" ] || fail "file modes: HEAD"
+main="$here/main.sh"
+echo "ok - file modes are not compared"
+
+# A workflow whose pin of the action is another commit of it: the copy that runs is
+# not the one the commit ships.
+mkdir -p "$work/stale"
+cp -R "$here" "$work/stale/eager-checkout"
+printf '\n# one more line than the commit has\n' >>"$work/stale/eager-checkout/main.sh"
+main="$work/stale/eager-checkout/main.sh"
+run_main && fail "stale pin: succeeded"
+[ "$status" = 1 ] || fail "stale pin: status $status"
+grep -qx "::error title=eager checkout::the workflows pin a commit of this action whose files are not the ones in $tip of owner/repo at .github/actions/eager-checkout. The checkout at .sector7 was removed: commit the action's change first, then pin that commit in the workflows." \
+  "$work/stdout" || fail "stale pin: no error: $(both)"
+[ ! -e "$checkout" ] || fail "stale pin: something is left at .sector7"
+main="$here/main.sh"
+echo "ok - a pinned copy of the action that differs from the commit's is refused"
+
+# A commit that ships no copy of the action.
+run_main INPUT_REF="$without" && fail "no copy: succeeded"
+[ "$status" = 1 ] || fail "no copy: status $status"
+grep -q "^::error title=eager checkout::the workflows pin a commit of this action whose files are not the ones in $without of owner/repo at .github/actions/eager-checkout. " \
+  "$work/stdout" || fail "no copy: no error: $(both)"
+[ ! -e "$checkout" ] || fail "no copy: something is left at .sector7"
+echo "ok - a commit that ships no copy of the action is refused"
 
 # A path that is not a plain directory under the workspace: the directory is removed
 # and made again, so `..`, `.` and an absolute path are refused before any git runs.
 for bad in .. . /tmp/eager-checkout; do
   run_main INPUT_PATH="$bad" && fail "path '$bad': succeeded"
   grep -q "^::error title=eager checkout::path must be a relative directory path under the workspace, not '$bad'.$" \
-    "$work/stderr" || fail "path '$bad': no error: $(both)"
+    "$work/stdout" || fail "path '$bad': no error: $(both)"
   [ ! -e "$shim_dir/git.log" ] || fail "path '$bad': git ran: $(cat "$shim_dir/git.log")"
 done
 echo "ok - a path outside a directory under the workspace is refused before any fetch"
+
+# check-workflows.sh holds the workflow files to the step this action replaced: an
+# actions/checkout step refuses nothing but its own `path` input, wherever it sits.
+flows="$work/flows"
+run_check() { # run_check <workflow files>...
+  status=0
+  bash "$here/check-workflows.sh" "$@" >"$work/check-out" 2>"$work/check-err" || status=$?
+}
+mkdir -p "$flows/ok" "$flows/far" "$flows/quoted" "$flows/flow" "$flows/two" "$flows/branch"
+cat >"$flows/ok/nix.yml" <<'EOF'
+      - uses: actions/checkout@v7
+      # A comment at the column of the step, between two steps.
+      - name: check out sector7 at this workflow's commit
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@1111111111111111111111111111111111111111 # main
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+      - uses: ./.sector7/.github/actions/nix-setup
+        with:
+          extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sector7
+          path: .sector7
+EOF
+run_check "$flows/ok" || fail "workflows as they should be: status $status: $(cat "$work/check-err")"
+cat >"$flows/far/nix.yml" <<'EOF'
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # a comment inside the block
+          fetch-depth: 1
+          fetch-tags: false
+          show-progress: true
+          sparse-checkout: |
+            /.github/actions/
+          path: .sector7
+      - run: ls
+EOF
+cat >"$flows/quoted/nix.yml" <<'EOF'
+      - uses: actions/checkout@v7
+        with:
+          # a comment inside the block
+          path: "./.sector7"
+EOF
+cat >"$flows/flow/nix.yml" <<'EOF'
+      - uses: actions/checkout@v7
+        with: {path: .sector7, sparse-checkout: /.github/actions/}
+EOF
+for case in far:10 quoted:4 flow:2; do
+  run_check "$flows/ok" "$flows/${case%%:*}"
+  [ "$status" = 1 ] || fail "workflows, ${case%%:*}: status $status"
+  grep -qx "$flows/${case%%:*}/nix.yml:${case##*:}: actions/checkout checks sector7 out at .sector7, which leaves its blobs to a lazy fetch. eager-checkout is that step now (cavinsresearch/zeus#7549)" \
+    "$work/check-err" || fail "workflows, ${case%%:*}: no refusal at its line: $(cat "$work/check-err")"
+done
+cat >"$flows/two/nix.yml" <<'EOF'
+      - uses: jmmaloney4/sector7/.github/actions/eager-checkout@1111111111111111111111111111111111111111
+      - uses: jmmaloney4/sector7/.github/actions/eager-checkout@2222222222222222222222222222222222222222
+EOF
+cat >"$flows/branch/nix.yml" <<'EOF'
+      - uses: jmmaloney4/sector7/.github/actions/eager-checkout@main
+EOF
+for case in two branch; do
+  run_check "$flows/$case"
+  [ "$status" = 1 ] || fail "workflows, $case: status $status"
+  grep -q "^the workflows must use one commit of eager-checkout, by its full SHA; found: " "$work/check-err" ||
+    fail "workflows, $case: no refusal: $(cat "$work/check-err")"
+done
+echo "ok - the workflow files are held to the step this action replaced, and to one pin"
 
 echo "ok"
