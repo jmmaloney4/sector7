@@ -15,11 +15,11 @@ source "$(cd "$(dirname "$0")" && pwd)/post-adr-status-comment-body.sh"
 body=$(build_adr_status_body)
 MARKER="<!-- adr-status-bot -->"
 
-COMMENT_ID=$(gh api \
+comment_ids=$(gh api \
   "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
   --paginate \
-  --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" |
-  head -n1)
+  --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id")
+COMMENT_ID=$(printf '%s\n' "$comment_ids" | awk 'NF { print; exit }')
 
 if [ -n "$COMMENT_ID" ]; then
   gh api \

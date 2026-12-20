@@ -25,19 +25,19 @@ ${RESERVE_MESSAGE:-See the job log for details.}"
     body="${MARKER}
 **ADR conflict check passed.** No duplicate ADR numbers detected (full-tree audit of \`${ADR_GLOB}\`). Reserved ADR number(s) ${RESERVED_NUMBERS} for this pull request on \`${RESERVATION_REF}\`; \`${BASE_REF}\` was not written."
     if [ -n "${RELEASED_NUMBERS:-}" ]; then
-      body="${body} Released reserved ADR number(s) ${RELEASED_NUMBERS} because this pull request no longer adds them."
+      body="${body} Released previously reserved ADR number(s) ${RELEASED_NUMBERS} from \`${RESERVATION_REF:-adr-reservations}\`."
     fi
   elif [ "${HAS_TOUCHED_ADRS:-}" = "true" ]; then
     body="${MARKER}
 **ADR conflict check passed.** No duplicate ADR numbers detected (full-tree audit of \`${ADR_GLOB}\`)."
     if [ -n "${RELEASED_NUMBERS:-}" ]; then
-      body="${body} Released reserved ADR number(s) ${RELEASED_NUMBERS} because this pull request no longer adds them."
+      body="${body} Released previously reserved ADR number(s) ${RELEASED_NUMBERS} from \`${RESERVATION_REF:-adr-reservations}\`."
     fi
   else
     body="${MARKER}
 **ADR conflict check ran.** No new or modified ADR files detected in this PR; full-tree audit of \`${ADR_GLOB}\` passed with no conflicts."
     if [ -n "${RELEASED_NUMBERS:-}" ]; then
-      body="${body} Released reserved ADR number(s) ${RELEASED_NUMBERS} because this pull request no longer adds them."
+      body="${body} Released previously reserved ADR number(s) ${RELEASED_NUMBERS} from \`${RESERVATION_REF:-adr-reservations}\`."
     fi
   fi
   printf '%s' "$body"

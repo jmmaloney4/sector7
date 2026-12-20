@@ -59,10 +59,10 @@ expect_contains "$body" 'ADR conflict check failed'
 expect_not_contains "$body" 'did not finish'
 
 body=$(RELEASED_NUMBERS=997 HAS_TOUCHED_ADRS=false build_adr_status_body)
-expect_contains "$body" 'Released reserved ADR number(s) 997'
+expect_contains "$body" 'Released previously reserved ADR number(s) 997'
 
 body=$(RESERVED_NUMBERS=426 RELEASED_NUMBERS=427 build_adr_status_body)
 expect_contains "$body" 'Reserved ADR number(s) 426'
-expect_contains "$body" 'Released reserved ADR number(s) 427'
+expect_contains "$body" 'Released previously reserved ADR number(s) 427'
 
 echo "gha-post-adr-status-comment ok"
