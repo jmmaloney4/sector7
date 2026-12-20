@@ -88,12 +88,13 @@ fetch_pin() {
 succeeded=false
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   status=0
-  errors="$(fetch_pin 2>&1)" || status=$?
+  # What git prints goes to the log, whichever way the attempt went.
+  output="$(fetch_pin 2>&1)" || status=$?
+  [ -z "${output}" ] || printf '%s\n' "${output}" >&2
   if [ "${status}" = 0 ]; then
     succeeded=true
     break
   fi
-  [ -z "${errors}" ] || printf '%s\n' "${errors}" >&2
   case "${status}" in
   124) reason="it did not finish within ${deadline_seconds} s" ;;
   137) reason="it was still running ${deadline_seconds} s after being told to stop" ;;

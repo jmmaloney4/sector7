@@ -175,6 +175,9 @@ if git -C "$checkout" symbolic-ref -q HEAD >/dev/null 2>&1; then fail "checkout:
 [ "$(git -C "$checkout" config --get remote.origin.url)" = "file://$work/host/owner/repo" ] ||
   fail "checkout: origin is not the repository"
 [ "$(fetches)" = 1 ] || fail "checkout: $(fetches) fetches"
+# What git says about a fetch that worked is in the log too, not only of one that
+# did not.
+grep -q 'FETCH_HEAD' "$work/stderr" || fail "checkout: git's output is not in stderr: $(both)"
 # Nothing in it is missing, with the origin gone: no later command can need a fetch.
 mv "$origin" "$origin-gone"
 missing="$(git -C "$checkout" rev-list --objects --no-object-names --missing=print HEAD |
