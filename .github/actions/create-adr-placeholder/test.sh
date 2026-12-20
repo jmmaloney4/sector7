@@ -313,4 +313,29 @@ if git -C "$fail_repo" cat-file -e "origin/main:$fail_rel" 2>/dev/null; then
   fail "failed hook must not push the stub"
 fi
 
+# --- locale: non-ASCII file names must not be treated as numbered ADR stubs
+locale_repo="$workdir/locale"
+setup_consumer "$locale_repo"
+locale_list="$workdir/locale-adrs.txt"
+cafe_rel='docs/internal/designs/café.md'
+arabic_rel='docs/internal/designs/44٣-x.md'
+printf '%s\n' "$cafe_rel" "$arabic_rel" >"$locale_list"
+locale_before=$(git -C "$locale_repo" rev-parse origin/main)
+if POST_GENERATE_COMMAND="" run_action "$locale_repo" "$locale_list"; then
+  :
+fi
+git -C "$locale_repo" fetch origin main >/dev/null
+locale_after=$(git -C "$locale_repo" rev-parse origin/main)
+[[ $locale_after == "$locale_before" ]] ||
+  fail "non-ASCII ADR paths must not produce placeholder commits"
+if git -C "$locale_repo" cat-file -e "origin/main:$cafe_rel" 2>/dev/null; then
+  fail "café.md must not be pushed as a placeholder"
+fi
+if git -C "$locale_repo" cat-file -e "origin/main:$arabic_rel" 2>/dev/null; then
+  fail "Arabic-digit filename must not be pushed as a placeholder"
+fi
+
+grep -q '^export LC_ALL=C' "$script" ||
+  fail "script.sh must set LC_ALL=C for bytewise filename matching"
+
 echo "gha-create-adr-placeholder ok"

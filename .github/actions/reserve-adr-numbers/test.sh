@@ -28,7 +28,7 @@ fail() {
 bash -n "$script"
 # An output the workflow reads must be declared here, or it is always empty.
 grep -q '^  reservation_ref:' "$action_yml" || fail "action.yml must declare reservation_ref"
-for name in has_conflict reserved_numbers message stale; do
+for name in has_conflict reserved_numbers released_numbers message stale; do
   grep -q "^  ${name}:" "$action_yml" || fail "action.yml must declare the ${name} output"
 done
 # An input the script requires must be declared and passed through.
@@ -357,6 +357,7 @@ publish pr2 7533
 run_pr pr2 7533
 expect_rc 0
 expect_output 'reserved_numbers=429'
+expect_output 'released_numbers=427'
 fetch_reservation
 expect_commit 'chore(docs): reserve ADR 429 for PR #7533||Related PR: https://github.com/example/repo/pull/7533||Released: 427 (#7533 no longer adds it)'
 expect_rows "$(row 426 docs/internal/decisions/426-other.md 7540)" "$(row 429 docs/internal/decisions/429-second.md 7533)"
@@ -368,6 +369,7 @@ publish pr2 7533
 run_pr pr2 7533
 expect_rc 0
 expect_no_output 'reserved_numbers'
+expect_output 'released_numbers=429'
 fetch_reservation
 expect_commit 'chore(docs): release ADR 429||Released: 429 (#7533 no longer adds it)'
 expect_rows "$(row 426 docs/internal/decisions/426-other.md 7540)"
@@ -492,6 +494,29 @@ expect_log 'could not read adr-reservations after the refused push'
 expect_log 'simulated network failure'
 expect_no_log 'Another run moved'
 [ "$(reservation_tip)" = "$reread_base" ] || fail "a failed read after a refused push must not write"
+
+# --- a failed first read of the registry tip ends with the action's message
+first_read="$workdir/first-read"
+mkdir -p "$first_read"
+bash_script >"$first_read/git" <<'FIRSTREAD'
+if [[ $1 == ls-remote && ${!#} == refs/heads/adr-reservations ]]; then
+  echo "fatal: simulated network failure" >&2
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+FIRSTREAD
+chmod +x "$first_read/git"
+grep -l '/usr/bin/env' "$first_read/git" 2>/dev/null &&
+  fail "a script made by this test uses /usr/bin/env, which the Nix sandbox lacks"
+first_read_tip=$(reservation_tip)
+new_pr prf 7645
+add_adr prf 434-first-read.md
+publish prf 7645
+PATH="$first_read:$PATH" run_pr prf 7645
+expect_rc 1
+expect_log 'could not read adr-reservations; nothing was written. Re-run the job'
+expect_log 'simulated network failure'
+[ "$(reservation_tip)" = "$first_read_tip" ] || fail "a failed first registry read must not write"
 
 # --- several numbers in one PR
 new_pr pr8 7610
