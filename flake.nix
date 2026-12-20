@@ -448,6 +448,23 @@
         # fast-forward-only push per run, a lost race is re-read, a stale run
         # writes nothing, and so does every refusal. Local git remotes and a
         # fake `gh` only; nothing here contacts GitHub.
+        checks.gha-post-adr-status-comment =
+          pkgs.runCommand "gha-post-adr-status-comment" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.gnugrep
+            ];
+            ADR_STATUS_ROOT = "${./.github/workflows}";
+            ADR_WORKFLOW = "${./.github/workflows/adr-management.yml}";
+          } ''
+            set -euo pipefail
+            bash -n "$ADR_STATUS_ROOT/post-adr-status-comment.sh"
+            bash -n "$ADR_STATUS_ROOT/post-adr-status-comment-body.sh"
+            bash -n "$ADR_STATUS_ROOT/test-post-adr-status-comment.sh"
+            ADR_WORKFLOW="$ADR_WORKFLOW" bash "$ADR_STATUS_ROOT/test-post-adr-status-comment.sh"
+            touch $out
+          '';
+
         checks.gha-reserve-adr-numbers =
           pkgs.runCommand "gha-reserve-adr-numbers" {
             nativeBuildInputs = [

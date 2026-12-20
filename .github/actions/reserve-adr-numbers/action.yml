@@ -31,6 +31,9 @@ outputs:
   reserved_numbers:
     description: Comma-separated numbers this pull request holds on the reservation branch after the run
     value: ${{ steps.reserve.outputs.reserved_numbers }}
+  released_numbers:
+    description: Comma-separated numbers this run dropped from the registry (empty when none were released)
+    value: ${{ steps.reserve.outputs.released_numbers }}
   message:
     description: When has_conflict is true, the Markdown that says which number is taken and by whom
     value: ${{ steps.reserve.outputs.message }}

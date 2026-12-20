@@ -209,7 +209,8 @@ reservation_tip() {
 
 # Sets tip, base_tree and registry_old from the reservation branch.
 load_registry() {
-  tip=$(reservation_tip)
+  tip=$(reservation_tip) ||
+    die "could not read ${RESERVATION_REF}; nothing was written. Re-run the job"
   if [ -z "$tip" ]; then
     base_tree=""
     registry_old=""
@@ -234,6 +235,7 @@ decide() {
   conflicts=()
   added=()
   released=()
+  released_number_keys=()
   row_count=0
 
   while IFS= read -r line || [ -n "$line" ]; do
@@ -267,10 +269,12 @@ decide() {
     if [ "$owner" = "$PR_NUMBER" ]; then
       if [ -z "${mine_path_of[$number]:-}" ]; then
         released+=("${number} (#${PR_NUMBER} no longer adds it)")
+        released_number_keys+=("$number")
         drop=true
       fi
     elif [ -n "${base_path_of[$number]:-}" ]; then
       released+=("${number} (now on ${BASE_REF})")
+      released_number_keys+=("$number")
       drop=true
     else
       # A failed lookup must not read as "the number is free".
@@ -278,6 +282,7 @@ decide() {
         die "could not look up pull request #${owner}, which holds ADR ${number}; nothing was written. Re-run the job"
       if [ "$state" != "OPEN" ]; then
         released+=("${number} (#${owner} ${state})")
+        released_number_keys+=("$number")
         drop=true
       fi
     fi
@@ -441,4 +446,8 @@ output "has_conflict=false"
 if ((${#mine_path_of[@]})); then
   # shellcheck disable=SC2046 # one number per line, split on purpose
   output "reserved_numbers=$(join $(sorted "${!mine_path_of[@]}"))"
+fi
+if ((${#released_number_keys[@]})); then
+  # shellcheck disable=SC2046 # one number per line, split on purpose
+  output "released_numbers=$(join $(sorted "${released_number_keys[@]}"))"
 fi
