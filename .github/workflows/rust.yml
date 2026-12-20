@@ -37,9 +37,9 @@ jobs:
       # pin on the workflow pins every action it runs (zeus#5442). Keep this
       # after any default-path checkout: that one cleans the workspace.
       - name: check out sector7 at this workflow's commit
-        # Pinned by SHA, so it lags this file by one commit until Renovate
-        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
+        # The pin lags this file by one commit until Renovate bumps it, and the
+        # action fails unless it matches the commit it checks out (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@fb4da5eea4a8f53866abf353e58a370e1ea6a05c # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -67,9 +67,9 @@ jobs:
       # pin on the workflow pins every action it runs (zeus#5442). Keep this
       # after any default-path checkout: that one cleans the workspace.
       - name: check out sector7 at this workflow's commit
-        # Pinned by SHA, so it lags this file by one commit until Renovate
-        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
+        # The pin lags this file by one commit until Renovate bumps it, and the
+        # action fails unless it matches the commit it checks out (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@fb4da5eea4a8f53866abf353e58a370e1ea6a05c # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -111,9 +111,9 @@ jobs:
       # pin on the workflow pins every action it runs (zeus#5442). Keep this
       # after any default-path checkout: that one cleans the workspace.
       - name: check out sector7 at this workflow's commit
-        # Pinned by SHA, so it lags this file by one commit until Renovate
-        # bumps it, as nix.yml's push-nix-image.yml pin does (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@782813cf1e6d8d706c2d29d4565342cc1670d410 # main
+        # The pin lags this file by one commit until Renovate bumps it, and the
+        # action fails unless it matches the commit it checks out (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@fb4da5eea4a8f53866abf353e58a370e1ea6a05c # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
