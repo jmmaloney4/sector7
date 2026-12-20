@@ -196,6 +196,37 @@ Write the bearer token to `niks3-auth-token-path` in an earlier step (`umask 077
 
 Do not use `Mic92/niks3-action` / `niks3-hook` here: those register a Nix `post-build-hook`, which on these multi-user daemon runners runs as root and fails the build on upload errors. Same reason `nix-setup` uses `attic watch-store` instead of a post-build-hook.
 
+### The `.sector7` checkout: `eager-checkout`
+
+Every reusable workflow here checks sector7 out at `.sector7` before it runs its own actions, from the workflow's own commit (`job.workflow_repository` and `job.workflow_sha`), so a caller's pin on the workflow pins every action it runs (zeus#5442). That step is the composite action `.github/actions/eager-checkout` (cavinsresearch/zeus#7549). It is not `actions/checkout` with `sparse-checkout`: that one fetches with `--filter=blob:none` and lets `git checkout` fetch the blobs lazily, a second network call with no deadline and no retry, which failed zeus's `nix.yml` three times on 2026-12-18 after about five minutes each (`SSL connection timeout`, then `could not fetch … from promisor remote`).
+
+- One `git fetch --depth=1` of the commit with no filter, so the commit, its trees and all of its blobs arrive together (about 1 MB for sector7), under a 120 s deadline. Three attempts, 5 s and then 15 s apart: 6 min 20 s at the worst, against the 5 min the old step spent on one unbounded call.
+- The same sparse layout as before: only `/.github/actions/` lands on disk. That stays on purpose, because `nix-setup/resolve-attic-client.sh` builds the patched attic client from `flake.nix` when the checkout has one and takes nixpkgs' when it does not.
+- Then three checks, each failing the step and removing the checkout: HEAD is the requested commit; the repository is not a partial clone; a walk over every object of the commit (`git rev-list --objects --missing=print`) finds none missing.
+- `ref` must be a full commit SHA. A branch or tag name is refused before any fetch.
+- The token (`github.token` by default) is an environment variable of the one fetch process and is written nowhere under `.git`. sector7 is public, so any valid token reads it.
+- When the step fails, nothing is left at `path`, and the error says so.
+
+Inputs:
+
+- **repository** (required): `owner/repo`.
+- **ref** (required): the full commit SHA.
+- **path**: `.sector7`. A directory under the workspace.
+- **sparse-checkout**: `/.github/actions/`. Non-cone patterns, one per line; empty checks out the whole tree.
+- **token**: `${{ github.token }}`. Read access to the repository, given to the fetch alone.
+
+The workflows reference the action by SHA, because a step's `uses:` takes no expressions and the action has to exist before the checkout that would provide it:
+
+```yaml
+- name: check out sector7 at this workflow's commit
+  uses: jmmaloney4/sector7/.github/actions/eager-checkout@<sha> # main
+  with:
+    repository: ${{ job.workflow_repository }}
+    ref: ${{ job.workflow_sha }}
+```
+
+So the pin lags the workflow file by one commit, as the `push-nix-image.yml` pin in `nix.yml` does, until Renovate bumps it. A change to the action therefore needs the pin moved to the commit that carries the change, in the commit after it. `checks.gha-eager-checkout` runs the action's tests (`test-main.sh`, against local `file://` origins) and fails if a workflow checks sector7 out with `actions/checkout` again, or if the workflows pin more than one commit of the action.
+
 ### 📦 `pnpm.yml`
 
 - **Path**: `.github/workflows/pnpm.yml` (callable-only)

@@ -326,6 +326,21 @@
             touch $out
           '';
 
+        # eager-checkout: the `.sector7` checkout of every reusable workflow is the
+        # workflow's commit with every object fetched, a failed fetch is retried under
+        # a deadline, and nothing is left for the next step when it fails
+        # (cavinsresearch/zeus#7549).
+        checks.gha-eager-checkout =
+          pkgs.runCommand "gha-eager-checkout" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.git];
+            CHECKOUT_ACTION = "${./.github/actions/eager-checkout}";
+          } ''
+            set -euo pipefail
+            bash -n "$CHECKOUT_ACTION/main.sh"
+            bash "$CHECKOUT_ACTION/test-main.sh"
+            touch $out
+          '';
+
         # The `stacks` allow-list scopes the Pulumi matrix, and a filter that
         # names a missing stack or leaves no stack at all is refused.
         checks.gha-detect-pulumi-stacks =

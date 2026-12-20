@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Tests for main.sh against local `file://` origins: the checkout is complete and
+# sparse, a failed fetch is retried and then fails loudly, a stalled fetch is cut at
+# the deadline, and the token reaches the fetch alone. Needs bash, coreutils and git.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+# The fixture never reads a config of the machine running the tests.
+export HOME="$work/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+mkdir -p "$work/home" "$work/bin" "$work/ws" "$work/host/owner"
+
+# origin is a bare repository with the two settings GitHub's has, so that a fetch by
+# commit SHA and a blob filter both really work here.
+origin="$work/host/owner/repo"
+seed="$work/seed"
+git init -q -b main --bare "$origin"
+git -C "$origin" config uploadpack.allowFilter true
+git -C "$origin" config uploadpack.allowAnySHA1InWant true
+git init -q -b main "$seed"
+mkdir -p "$seed/.github/actions/example" "$seed/other"
+printf 'name: example\n' >"$seed/.github/actions/example/action.yml"
+printf 'outside the sparse patterns\n' >"$seed/other/large.txt"
+git -C "$seed" add -A
+git -C "$seed" commit -q -m first
+first="$(git -C "$seed" rev-parse HEAD)"
+printf 'name: example\nruns:\n  using: composite\n' >"$seed/.github/actions/example/action.yml"
+git -C "$seed" commit -q -am second
+tip="$(git -C "$seed" rev-parse HEAD)"
+hidden_blob="$(git -C "$seed" rev-parse "$tip:other/large.txt")"
+git -C "$seed" push -q "$origin" main
+printf 'never pushed\n' >"$seed/other/never-pushed.txt"
+git -C "$seed" add -A
+git -C "$seed" commit -q -m third
+unpushed="$(git -C "$seed" rev-parse HEAD)"
+
+# The workflows pass repository and ref alone, so the sparse patterns the checkout
+# gets are the action's default: read it from action.yml rather than restating it.
+sparse_default="$(sed -n '/^  sparse-checkout:/,/^  token:/p' "$here/action.yml")"
+sparse_default="$(sed -n "s/^ *default: '\(.*\)'$/\1/p" <<<"$sparse_default")"
+[ -n "$sparse_default" ] || fail "no default for sparse-checkout in action.yml"
+
+checkout="$work/ws/.sector7"
+real_git="$(command -v git)"
+shim_dir="$work/bin"
+export REAL_GIT="$real_git" REAL_TIMEOUT="$(command -v timeout)" REAL_SLEEP="$(command -v sleep)"
+
+shim() { # shim <name>: $shim_dir/<name> is bash running the script on stdin
+  # An absolute shebang: the Nix build sandbox has no /usr/bin/env.
+  printf '#!%s\n' "$(command -v bash)" >"$shim_dir/$1"
+  cat >>"$shim_dir/$1"
+  chmod +x "$shim_dir/$1"
+}
+
+# git: each invocation is one line of git.log ("<subcommand> <token in environment>"),
+# where the second word is 1 when the token config is in the environment. A fetch can
+# be made to fail (FAIL_FETCH=<n>: the first n), to hang (HANG_FETCH=1), or to carry
+# a blob filter (FILTER_FETCH=1); LOSE_BLOB=<object> removes that object after it,
+# and FAIL_REV_LIST=1 makes the walk over objects fail.
+shim git <<'EOF'
+sub=other
+for arg in "$@"; do
+  case "$arg" in
+    init | remote | config | checkout | rev-parse | rev-list) sub="$arg" ;;
+    fetch) sub=fetch; break ;;
+  esac
+done
+echo "$sub ${GIT_CONFIG_COUNT:-0}" >>"$SHIM_DIR/git.log"
+if [ "$sub" != fetch ]; then
+  if [ "$sub" = rev-list ] && [ -n "${FAIL_REV_LIST:-}" ]; then
+    echo "fatal: bad object HEAD" >&2
+    exit 128
+  fi
+  exec "$REAL_GIT" "$@"
+fi
+n=$(( $(cat "$SHIM_DIR/fetches" 2>/dev/null || echo 0) + 1 ))
+echo "$n" >"$SHIM_DIR/fetches"
+if [ -n "${FAIL_FETCH:-}" ] && [ "$n" -le "$FAIL_FETCH" ]; then
+  echo "fatal: unable to access 'https://example.invalid/owner/repo/': SSL connection timeout" >&2
+  exit 128
+fi
+if [ -n "${HANG_FETCH:-}" ]; then echo "$$" >>"$SHIM_DIR/hung"; exec "$REAL_SLEEP" 60; fi
+if [ -n "${LOSE_BLOB:-}" ]; then
+  "$REAL_GIT" "$@" || exit
+  prev=
+  for arg in "$@"; do [ "$prev" != -C ] || { dir="$arg"; break; }; prev="$arg"; done
+  "$REAL_GIT" -C "$dir" unpack-objects -q <"$dir"/.git/objects/pack/pack-*.pack
+  rm -f "$dir"/.git/objects/pack/"pack-"*
+  rm -f "$dir/.git/objects/${LOSE_BLOB:0:2}/${LOSE_BLOB:2}"
+  exit 0
+fi
+if [ -n "${FILTER_FETCH:-}" ]; then
+  args=()
+  for arg in "$@"; do args+=("$arg"); [ "$arg" != fetch ] || args+=(--filter=blob:none); done
+  set -- "${args[@]}"
+fi
+exec "$REAL_GIT" "$@"
+EOF
+# sleep: the backoff between attempts takes no time.
+shim sleep <<'EOF'
+exit 0
+EOF
+# timeout: the deadline of main.sh, cut to one second for the test that stalls.
+shim timeout <<'EOF'
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    120s) arg=1s ;;
+    --kill-after=10s) arg=--kill-after=1s ;;
+  esac
+  args+=("$arg")
+done
+exec "$REAL_TIMEOUT" "${args[@]}"
+EOF
+
+# run_main [VAR=value ...]: main.sh with a clean environment and only the shims
+# added to PATH. Its output is in stdout and stderr, its status in status.
+run_main() {
+  rm -f "$shim_dir"/git.log "$shim_dir"/fetches "$shim_dir"/hung
+  status=0
+  env -i PATH="$shim_dir:$PATH" HOME="$work/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+    GITHUB_WORKSPACE="$work/ws" GITHUB_SERVER_URL="file://$work/host" \
+    SHIM_DIR="$shim_dir" REAL_GIT="$REAL_GIT" REAL_TIMEOUT="$REAL_TIMEOUT" REAL_SLEEP="$REAL_SLEEP" \
+    INPUT_REPOSITORY=owner/repo INPUT_REF="$tip" INPUT_SPARSE_CHECKOUT="$sparse_default" \
+    "$@" bash "$here/main.sh" >"$work/stdout" 2>"$work/stderr" || status=$?
+  return "$status"
+}
+both() { cat "$work/stdout" "$work/stderr"; }
+fetches() { cat "$shim_dir/fetches" 2>/dev/null || echo 0; }
+
+# The checkout the workflows get: the commit, detached, with only the actions on disk.
+run_main || fail "checkout: $(both)"
+grep -qx "checked out $tip of owner/repo at .sector7 (attempt 1 of 3)" "$work/stdout" ||
+  fail "checkout: no summary line: $(both)"
+[ "$(git -C "$checkout" rev-parse HEAD)" = "$tip" ] || fail "checkout: HEAD is not the commit"
+if git -C "$checkout" symbolic-ref -q HEAD >/dev/null 2>&1; then fail "checkout: on a branch"; fi
+[ -f "$checkout/.github/actions/example/action.yml" ] || fail "checkout: action not on disk"
+[ ! -e "$checkout/other/large.txt" ] || fail "checkout: a path outside the patterns is on disk"
+[ "$(git -C "$checkout" rev-parse --is-shallow-repository)" = true ] || fail "checkout: not shallow"
+[ "$(git -C "$checkout" config --get remote.origin.url)" = "file://$work/host/owner/repo" ] ||
+  fail "checkout: origin is not the repository"
+[ "$(fetches)" = 1 ] || fail "checkout: $(fetches) fetches"
+# Nothing in it is missing, with the origin gone: no later command can need a fetch.
+mv "$origin" "$origin-gone"
+missing="$(git -C "$checkout" rev-list --objects --no-object-names --missing=print HEAD |
+  grep -c '^?' || true)"
+[ "${missing:-0}" = 0 ] || fail "checkout: $missing object(s) missing"
+git -C "$checkout" cat-file -e "$hidden_blob" ||
+  fail "checkout: the blob outside the sparse patterns was not fetched"
+mv "$origin-gone" "$origin"
+echo "ok - the checkout is the commit, sparse, and complete without the origin"
+
+# The control for the check above, and the flow it replaces: actions/checkout's
+# commands leave a blobless clone, whose `git checkout` is a second fetch, from the
+# origin, with nothing bounding it.
+old="$work/ws/old"
+git init -q -b main "$old"
+git -C "$old" remote add origin "file://$work/host/owner/repo"
+git -C "$old" fetch -q --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$tip"
+git -C "$old" config core.sparseCheckout true
+mkdir -p "$old/.git/info"
+printf '%s\n' "$sparse_default" >"$old/.git/info/sparse-checkout"
+missing="$(git -C "$old" rev-list --objects --no-object-names --missing=print "$tip" |
+  grep -c '^?' || true)"
+[ "${missing:-0}" -gt 0 ] || fail "control: the blobless clone reports nothing missing"
+git -C "$old" -c advice.detachedHead=false checkout -q --force "$tip" 2>"$work/old-stderr" ||
+  fail "control: checkout with the origin reachable: $(cat "$work/old-stderr")"
+mv "$origin" "$origin-gone"
+git -C "$old" checkout -q --force "$first" 2>/dev/null && fail "control: checkout without the origin worked"
+mv "$origin-gone" "$origin"
+echo "ok - control: the blobless clone's checkout needs the origin a second time"
+
+# An earlier commit than the tip, fetched by its SHA; and a second run replaces the
+# checkout that is there instead of layering onto it.
+run_main INPUT_REF="$first" || fail "earlier commit: $(both)"
+[ "$(git -C "$checkout" rev-parse HEAD)" = "$first" ] || fail "earlier commit: HEAD"
+run_main || fail "second run: $(both)"
+[ "$(git -C "$checkout" rev-parse HEAD)" = "$tip" ] || fail "second run: HEAD"
+echo "ok - an earlier commit by SHA, and a checkout in the way is replaced"
+
+# Empty sparse patterns: the whole tree on disk.
+run_main INPUT_SPARSE_CHECKOUT='' || fail "whole tree: $(both)"
+[ -f "$checkout/other/large.txt" ] || fail "whole tree: a file is missing"
+# Blank lines around the patterns change nothing.
+run_main INPUT_SPARSE_CHECKOUT="
+
+${sparse_default}
+
+" || fail "blank lines: $(both)"
+[ -f "$checkout/.github/actions/example/action.yml" ] || fail "blank lines: action not on disk"
+[ ! -e "$checkout/other/large.txt" ] || fail "blank lines: a path outside the patterns is on disk"
+echo "ok - empty sparse patterns check out the whole tree; blank lines change nothing"
+
+# The token: in the environment of the fetch and of no other git command, and in
+# neither the output nor anything written under .git.
+token=t0k3n-not-a-real-token
+basic="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
+run_main INPUT_TOKEN="$token" || fail "token: $(both)"
+[ "$(grep -c '^fetch 1$' "$shim_dir/git.log")" = 1 ] || fail "token: the fetch lacks it: $(cat "$shim_dir/git.log")"
+[ "$(grep -c ' 1$' "$shim_dir/git.log")" = 1 ] || fail "token: another git command has it: $(cat "$shim_dir/git.log")"
+[ -z "$(grep -rF -e "$basic" -e "$token" "$checkout/.git" || true)" ] || fail "token: written under .git"
+if grep -qF -e "$basic" -e "$token" "$work/stdout" "$work/stderr"; then fail "token: in the output"; fi
+echo "ok - the token reaches the fetch alone"
+
+# One failed fetch, then two: each is reported and retried, and the checkout is made.
+run_main FAIL_FETCH=1 || fail "one failure: $(both)"
+grep -qx "::warning title=eager checkout::attempt 1 of 3 to fetch $tip from owner/repo failed (git exited with status 128); trying again" \
+  "$work/stdout" || fail "one failure: no warning for the attempt: $(both)"
+[ "$(grep -c 'SSL connection timeout' "$work/stderr")" = 1 ] || fail "one failure: git's message: $(both)"
+grep -qx "checked out $tip of owner/repo at .sector7 (attempt 2 of 3)" "$work/stdout" || fail "one failure: summary"
+run_main FAIL_FETCH=2 || fail "two failures: $(both)"
+[ "$(grep -c '::warning title=eager checkout::attempt [12] of 3' "$work/stdout")" = 2 ] || fail "two failures: warnings: $(both)"
+grep -qx "checked out $tip of owner/repo at .sector7 (attempt 3 of 3)" "$work/stdout" || fail "two failures: summary"
+[ "$(fetches)" = 3 ] || fail "two failures: $(fetches) fetches"
+[ "$(git -C "$checkout" rev-parse HEAD)" = "$tip" ] || fail "two failures: HEAD"
+echo "ok - a failed fetch is retried"
+
+# Every fetch fails: three attempts, then the step fails, and nothing is left behind.
+run_main FAIL_FETCH=99 && fail "give up: succeeded"
+[ "$status" = 1 ] || fail "give up: status $status"
+[ "$(fetches)" = 3 ] || fail "give up: $(fetches) fetches"
+grep -q "^::error title=eager checkout::could not fetch $tip from owner/repo in 3 attempts; the last failed because git exited with status 128. Nothing is checked out at .sector7, so no action from this commit can run.$" \
+  "$work/stderr" || fail "give up: no error: $(both)"
+[ "$(grep -c '::error ' "$work/stderr")" = 1 ] || fail "give up: $(grep -c '::error ' "$work/stderr") errors: $(both)"
+[ ! -e "$checkout" ] || fail "give up: something is left at .sector7"
+echo "ok - after the last attempt the step fails and leaves no checkout"
+
+# A stalled fetch is cut at the deadline, each time.
+started="$(date +%s)"
+run_main HANG_FETCH=1 && fail "deadline: succeeded"
+[ "$status" = 1 ] || fail "deadline: status $status"
+elapsed=$(( $(date +%s) - started ))
+[ "$elapsed" -lt 30 ] || fail "deadline: ${elapsed} s"
+[ "$(fetches)" = 3 ] || fail "deadline: $(fetches) fetches"
+[ "$(grep -c 'did not finish within 120 s' "$work/stderr")" = 1 ] || fail "deadline: the error names no deadline: $(both)"
+[ "$(sort -u "$shim_dir/hung" | wc -l)" = 3 ] || fail "deadline: $(sort -u "$shim_dir/hung" | wc -l) fetches stalled"
+while read -r pid; do
+  [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || fail "deadline: fetch $pid is still running"
+done <"$shim_dir/hung"
+[ ! -e "$checkout" ] || fail "deadline: something is left at .sector7"
+echo "ok - a stalled fetch is cut at the deadline"
+
+# A commit the origin does not have.
+run_main INPUT_REF="$unpushed" && fail "unpushed: succeeded"
+grep -q "^::error title=eager checkout::could not fetch $unpushed from owner/repo in 3 attempts" "$work/stderr" ||
+  fail "unpushed: no error: $(both)"
+[ ! -e "$checkout" ] || fail "unpushed: something is left at .sector7"
+echo "ok - a commit the origin does not have fails loudly"
+
+# Refusals, each before any fetch.
+
+# A branch name for ref.
+run_main INPUT_REF=main && fail "branch name: succeeded"
+grep -qx "::error title=eager checkout::ref must be a full commit SHA (40 hex characters), not 'main'." \
+  "$work/stderr" || fail "branch name: no error: $(both)"
+[ ! -e "$shim_dir/git.log" ] || fail "branch name: git ran: $(cat "$shim_dir/git.log")"
+echo "ok - a branch name for ref is refused before any fetch"
+
+# A directory that is not a checkout is left alone.
+mkdir -p "$checkout"
+printf 'keep\n' >"$checkout/keep.txt"
+run_main && fail "directory in the way: succeeded"
+grep -q "^::error title=eager checkout::.sector7 exists and is not a git checkout; this action replaces only a checkout, so nothing was touched.$" \
+  "$work/stderr" || fail "directory in the way: no error: $(both)"
+[ "$(cat "$checkout/keep.txt")" = keep ] || fail "directory in the way: the directory was touched"
+rm -rf "$checkout"
+echo "ok - a directory that is not a checkout is refused and left alone"
+
+# The failure this action exists for (cavinsresearch/zeus#7549): a fetch that comes
+# back blobless, so that the next command could wait on the network.
+run_main FILTER_FETCH=1 && fail "filter: succeeded"
+grep -q "^::error title=eager checkout::the checkout of $tip from owner/repo is a partial clone (remote.origin." \
+  "$work/stderr" || fail "filter: no error: $(both)"
+[ ! -e "$checkout" ] || fail "filter: something is left at .sector7"
+echo "ok - a blobless fetch is refused as a partial clone"
+
+# An object that is not in the repository after the fetch, partial or not.
+run_main LOSE_BLOB="$hidden_blob" && fail "missing object: succeeded"
+grep -qx "::error title=eager checkout::1 object(s) of $tip from owner/repo are missing, so the checkout at .sector7 was removed." \
+  "$work/stderr" || fail "missing object: no error: $(both)"
+[ ! -e "$checkout" ] || fail "missing object: something is left at .sector7"
+echo "ok - a checkout with a missing object is refused and removed"
+
+# A walk that fails is not read as a walk that found nothing missing.
+run_main FAIL_REV_LIST=1 && fail "walk fails: succeeded"
+grep -q "^::error title=eager checkout::git could not walk the objects of $tip at .sector7." "$work/stderr" ||
+  fail "walk fails: no error: $(both)"
+[ ! -e "$checkout" ] || fail "walk fails: something is left at .sector7"
+echo "ok - a failed walk over the objects refuses the checkout"
+
+# A path that is not a plain directory under the workspace: the directory is removed
+# and made again, so `..`, `.` and an absolute path are refused before any git runs.
+for bad in .. . /tmp/eager-checkout; do
+  run_main INPUT_PATH="$bad" && fail "path '$bad': succeeded"
+  grep -q "^::error title=eager checkout::path must be a relative directory path under the workspace, not '$bad'.$" \
+    "$work/stderr" || fail "path '$bad': no error: $(both)"
+  [ ! -e "$shim_dir/git.log" ] || fail "path '$bad': git ran: $(cat "$shim_dir/git.log")"
+done
+echo "ok - a path outside a directory under the workspace is refused before any fetch"
+
+echo "ok"
