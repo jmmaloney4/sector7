@@ -29,7 +29,7 @@
       jackpkgs.projectRoot = ./.;
       jackpkgs.nodejs = {
         enable = true;
-        pnpmDepsHash = "sha256-HYYXfGD9/Y6c0FARX/tCXLeUSea+tje6ak9YhaMApUw=";
+        pnpmDepsHash = "sha256-iN3u8uyngxzQ59Znd2V9fSR3uPZoTveVLNn8UaLWGi4=";
         projectRoot = ./.;
       };
       jackpkgs.checks.typescript.tsc.enable = true;
@@ -113,7 +113,7 @@
           # this tree is 83 MB / 6518 files (client-go + the Pulumi SDK), which
           # would roughly triple the repo. A stale hash reds this repo's CI,
           # never a consumer's.
-          vendorHash = "sha256-PvufcL3bjPBksZPP+tiz6hVeW7CpJTdVdNhM17Px5iw=";
+          vendorHash = "sha256-5ZHxO3GQs9/dhGfSVmhXzBjD1jOxrLRi4o1rCialUU0=";
           subPackages = ["cmd/pulumi-resource-sector7"];
           meta.mainProgram = "pulumi-resource-sector7";
           # provider/version/version.go defaults Version to "dev" precisely so
