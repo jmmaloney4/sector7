@@ -66,14 +66,16 @@ in_repository=.github/actions/eager-checkout
 
 # The token is a variable of this shell, which it leaves once. The fetch process, and
 # nothing else this step starts, gets the header derived from it, as an environment
-# variable; nothing of it is written under .git.
+# variable; nothing of it is written under .git. The entry comes after the git config
+# the job's environment may already hold, which stays as it is.
 auth=()
 if [ -n "${token}" ]; then
   basic="$(printf 'x-access-token:%s' "${token}" | base64 | tr -d '\n')"
+  n="${GIT_CONFIG_COUNT:-0}"
   auth=(
-    "GIT_CONFIG_COUNT=1"
-    "GIT_CONFIG_KEY_0=http.${server}/.extraheader"
-    "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic ${basic}"
+    "GIT_CONFIG_COUNT=$((n + 1))"
+    "GIT_CONFIG_KEY_${n}=http.${server}/.extraheader"
+    "GIT_CONFIG_VALUE_${n}=AUTHORIZATION: basic ${basic}"
   )
 fi
 

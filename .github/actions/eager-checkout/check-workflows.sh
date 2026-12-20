@@ -60,9 +60,9 @@ for file in "${files[@]}"; do
   ' "$file" 1>&2 || status=1
 done
 
-# Every use of the action names the same commit, by its full SHA. A comment line is no
-# use here either.
-uses="$(grep -h -v '^[[:space:]]*#' "${files[@]}" | grep -o 'eager-checkout@[^[:space:]]*' || true)"
+# Every use of the action names the same commit, by its full SHA: the first pin each
+# `uses:` line holds, so neither a comment line nor a trailing comment is a second one.
+uses="$(awk '/uses:/ && !/^[[:space:]]*#/ && match($0, /eager-checkout@[^[:space:]]*/) { print substr($0, RSTART, RLENGTH) }' "${files[@]}")"
 pins="$(printf '%s\n' "${uses}" | LC_ALL=C sort -u)"
 [[ ${pins} =~ ^eager-checkout@[0-9a-f]{40}$ ]] || {
   echo "the workflows must use one commit of eager-checkout, by its full SHA; found: ${pins:-nothing}" >&2

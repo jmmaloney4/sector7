@@ -83,12 +83,13 @@ shim() { # shim <name>: $shim_dir/<name> is bash running the script on stdin
   chmod +x "$shim_dir/$1"
 }
 
-# git: each invocation is one line of git.log ("<subcommand> <token in environment>"),
-# where the second word is 1 when the token config is in the environment. A fetch can
+# git: each invocation is one line of git.log ("<subcommand> <git config entries in the
+# environment>"), so the second word is 1 when the token's entry is there. A fetch can
 # be made to fail (FAIL_FETCH=<n>: the first n), to hang (HANG_FETCH=1), or to carry
 # a blob filter (FILTER_FETCH=1); LOSE_BLOB=<object> removes that object after it,
 # FAIL_REV_LIST=1 makes the walk over objects fail, and FAIL_INIT=1 the `git init`
-# before a fetch.
+# before a fetch. A fetch's entries are named in git-config.log, their names and not
+# their values.
 shim git <<'EOF'
 sub=other
 for arg in "$@"; do
@@ -101,6 +102,8 @@ echo "$sub ${GIT_CONFIG_COUNT:-0}" >>"$SHIM_DIR/git.log"
 # A git command that inherits the input holding the token, as every command did before
 # main.sh unset it.
 [ -z "${INPUT_TOKEN:-}" ] || echo "$sub" >>"$SHIM_DIR/raw-token.log"
+[ "$sub" != fetch ] ||
+  env | grep -o '^GIT_CONFIG_KEY_[0-9]*\|^GIT_CONFIG_VALUE_[0-9]*' | sort | tr '\n' ' ' >>"$SHIM_DIR/git-config.log"
 if [ "$sub" != fetch ]; then
   if [ "$sub" = rev-list ] && [ -n "${FAIL_REV_LIST:-}" ]; then
     echo "fatal: bad object HEAD" >&2
@@ -158,7 +161,7 @@ EOF
 # the script that runs: the action's own, or a copy of it that differs.
 main="$here/main.sh"
 run_main() {
-  rm -f "$shim_dir"/git.log "$shim_dir"/fetches "$shim_dir"/hung "$shim_dir"/raw-token.log
+  rm -f "$shim_dir"/git.log "$shim_dir"/fetches "$shim_dir"/hung "$shim_dir"/raw-token.log "$shim_dir"/git-config.log
   status=0
   env -i PATH="$shim_dir:$PATH" HOME="$work/home" TMPDIR="${TMPDIR:-/tmp}" \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
@@ -245,10 +248,21 @@ basic="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
 run_main INPUT_TOKEN="$token" || fail "token: $(both)"
 [ "$(grep -c '^fetch 1$' "$shim_dir/git.log")" = 1 ] || fail "token: the fetch lacks it: $(cat "$shim_dir/git.log")"
 [ "$(grep -c ' 1$' "$shim_dir/git.log")" = 1 ] || fail "token: another git command has it: $(cat "$shim_dir/git.log")"
+[ "$(cat "$shim_dir/git-config.log")" = "GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 " ] ||
+  fail "token: the git config of the fetch: $(cat "$shim_dir/git-config.log")"
 [ ! -e "$shim_dir/raw-token.log" ] || fail "token: a git command inherited INPUT_TOKEN: $(cat "$shim_dir/raw-token.log")"
 [ -z "$(grep -rF -e "$basic" -e "$token" "$checkout/.git" || true)" ] || fail "token: written under .git"
 if grep -qF -e "$basic" -e "$token" "$work/stdout" "$work/stderr"; then fail "token: in the output"; fi
 echo "ok - the token reaches the fetch alone"
+
+# A git config the job's environment already holds is in the fetch's still: the header
+# is the entry after it.
+run_main INPUT_TOKEN="$token" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat ||
+  fail "inherited config: $(both)"
+[ "$(cat "$shim_dir/git-config.log")" = "GIT_CONFIG_KEY_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 " ] ||
+  fail "inherited config: the git config of the fetch: $(cat "$shim_dir/git-config.log")"
+[ "$(grep -c '^fetch 2$' "$shim_dir/git.log")" = 1 ] || fail "inherited config: $(cat "$shim_dir/git.log")"
+echo "ok - a git config the job's environment holds is still in the fetch's, before the token's"
 
 # One failed fetch, then two: each is reported and retried, and the checkout is made.
 run_main FAIL_FETCH=1 || fail "one failure: $(both)"
@@ -497,10 +511,10 @@ for case in two branch; do
 done
 echo "ok - the workflow files are held to the step this action replaced, and to one pin"
 
-# A comment line is not a step, an input or a use of the action: the old pattern, or a
-# pin, quoted in one is not a finding. A quoted `uses:` is the action as much as a bare
-# one.
-mkdir -p "$flows/comment" "$flows/quses" "$flows/cpin"
+# A comment is not a step, an input or a second pin: the old pattern or a pin quoted in
+# a comment line, or in a trailing one, is not a finding. A quoted `uses:` is the action
+# as much as a bare one.
+mkdir -p "$flows/comment" "$flows/quses" "$flows/cpin" "$flows/tpin"
 cat >"$flows/comment/nix.yml" <<'EOF'
       - uses: actions/checkout@v7
         with:
@@ -524,6 +538,11 @@ cat >"$flows/cpin/nix.yml" <<'EOF'
 EOF
 run_check "$flows/ok" "$flows/cpin"
 [ "$status" = 0 ] || fail "workflows, a commented-out pin: status $status: $(cat "$work/check-err")"
+cat >"$flows/tpin/nix.yml" <<'EOF'
+      - uses: jmmaloney4/sector7/.github/actions/eager-checkout@1111111111111111111111111111111111111111 # was eager-checkout@main
+EOF
+run_check "$flows/ok" "$flows/tpin"
+[ "$status" = 0 ] || fail "workflows, a pin in a trailing comment: status $status: $(cat "$work/check-err")"
 cat >"$flows/quses/nix.yml" <<'EOF'
       - uses: "actions/checkout@v7"
         with:
@@ -541,5 +560,5 @@ for line in 3 6; do
   grep -q "^$flows/quses/nix.yml:${line}: actions/checkout checks sector7 out at .sector7" "$work/check-err" ||
     fail "workflows, a quoted uses: no refusal at line ${line}: $(cat "$work/check-err")"
 done
-echo "ok - a comment line is not read as a step, an input or a pin, and a quoted uses is"
+echo "ok - a comment is not read as a step, an input or a second pin, and a quoted uses is"
 echo "ok"
