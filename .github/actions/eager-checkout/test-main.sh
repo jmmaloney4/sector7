@@ -344,6 +344,21 @@ run_main || fail "file modes: $(both)"
 main="$here/main.sh"
 echo "ok - file modes are not compared"
 
+# The directory of the running copy is the runner's, and then one with a name of its
+# own: the action knows where it lives in the repository, and reads nothing of that
+# from the directory.
+runner_copy="$work/_actions/jmmaloney4/sector7/$tip/.github/actions/eager-checkout"
+mkdir -p "${runner_copy}" "$work/run"
+cp -R "$here/." "${runner_copy}/"
+cp -R "$here/." "$work/run/"
+for copy in "${runner_copy}" "$work/run"; do
+  main="$copy/main.sh"
+  run_main || fail "running copy at $copy: $(both)"
+  [ "$(git -C "$checkout" rev-parse HEAD)" = "$tip" ] || fail "running copy at $copy: HEAD"
+done
+main="$here/main.sh"
+echo "ok - the comparison holds whatever the directory of the running copy is called"
+
 # A workflow whose pin of the action is another commit of it: the copy that runs is
 # not the one the commit ships.
 mkdir -p "$work/stale"

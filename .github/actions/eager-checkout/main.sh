@@ -53,7 +53,7 @@ dir="${GITHUB_WORKSPACE:?}/${path}"
 # checks out. The last check holds the two equal.
 action_path="${GITHUB_ACTION_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 [ -d "${action_path}" ] || fail "the directory of this action, '${action_path}', is not there."
-in_repository=".github/actions/$(basename "${action_path}")"
+in_repository=.github/actions/eager-checkout
 
 # The token reaches the one fetch process and nothing else: it is an environment
 # variable of that process, and is written nowhere under .git.
