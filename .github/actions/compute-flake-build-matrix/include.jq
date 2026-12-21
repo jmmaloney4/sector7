@@ -42,7 +42,7 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
    | map(sort_by([(if .value.category == "checks" then 0 else 1 end), .value.flake_attr])
          | (map(.value.runs_on | select(. != null)) | unique) as $hints
          | if ($hints | length) > 1
-           then error("\(map(.value.flake_attr) | join(", ")) share \(.[0].value.store_path) but carry different meta.ci.runner hints: \($hints | join(", "))")
+           then error("\(map(.value.flake_attr) | join(", ")) share \(.[0].value.store_path) but carry different meta.ci.runner hints: \($hints | map(tostring) | join(", "))")
            else .[0] + {value: (.[0].value
                   + (if ($hints | length) == 1 then {runs_on: $hints[0]} else {} end)
                   + (if length > 1 then {aliases: (.[1:] | map("\(.value.category).\(.value.name)"))} else {} end))}

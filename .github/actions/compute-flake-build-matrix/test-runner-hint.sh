@@ -76,7 +76,19 @@ got="$(inc <<<"[$(jq -c '. + {runner:"heavy"}' <<<"$dup_pkg"),$dup_chk]" | jq -r
 if out="$(inc <<<"[$(jq -c '. + {runner:"heavy"}' <<<"$dup_pkg"),$(jq -c '. + {runner:"light"}' <<<"$dup_chk")]" 2>&1)"; then
   fail "conflicting twin hints accepted: $out"
 fi
-case $out in *".#checks.x.d"*".#packages.x.d"*"different meta.ci.runner"*) ;; *) fail "conflicting hints error unclear: $out" ;; esac
+case $out in
+*"cannot be added"*) fail "jq join type error instead of conflict diagnostic: $out" ;;
+*".#checks.x.d"*".#packages.x.d"*"different meta.ci.runner"*heavy*light*) ;;
+*) fail "conflicting hints error unclear: $out" ;;
+esac
+if out="$(inc <<<"[$(jq -c '. + {runner:["self-hosted","heavy"]}' <<<"$dup_pkg"),$(jq -c '. + {runner:["self-hosted","light"]}' <<<"$dup_chk")]" 2>&1)"; then
+  fail "conflicting list-runner hints accepted: $out"
+fi
+case $out in
+*"cannot be added"*) fail "jq join type error on list hints: $out" ;;
+*"different meta.ci.runner"*heavy*light*) ;;
+*) fail "list-runner conflicting hints error unclear: $out" ;;
+esac
 got="$(inc <<<"[$base,$dup_pkg,$dup_chk]" | BUILD_FIRST='packages.d' bash "$here/mark-build-first.sh" 2>/dev/null | jq -c 'map([.flake_attr, .first])')"
 [ "$got" = '[[".#checks.x.d",true],[".#packages.x.a",false]]' ] || fail "build-first misses an alias: $got"
 got="$(inc <<<"[$base,$dup_pkg,$dup_chk]" | SOLO='packages.d' BATCH_SIZE=32 bash "$here/batch-matrix.sh" | jq -c 'map(.flake_attr)')"
