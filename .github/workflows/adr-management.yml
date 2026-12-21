@@ -46,12 +46,17 @@ on:
         required: false
         default: ''
         type: string
+      reservation_ref:
+        description: 'Branch that holds ADR number reservations (e.g. adr-reservations). Empty (default): newly-added ADR files get placeholder stubs pushed to base_ref. When set, base_ref is never written: the numbers of the ADR files this PR adds are claimed in reservations.tsv on that branch (created as an orphan branch on the first claim), a number is taken when it is on base_ref or claimed by another open pull request, and the PR status comment names the holder when one is. commit_message and post-generate-command are not used.'
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: write
   pull-requests: write
 jobs:
   manage-adrs:
-    name: "push placeholder to ${{ inputs.base_ref }}"
+    name: ${{ inputs.reservation_ref != '' && format('reserve ADR numbers on {0}', inputs.reservation_ref) || format('push placeholder to {0}', inputs.base_ref) }}
     if: github.actor != 'github-actions[bot]'
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
     steps:
@@ -65,14 +70,12 @@ jobs:
       # pin on the workflow pins every action it runs (zeus#5442). Keep this
       # after any default-path checkout: that one cleans the workspace.
       - name: check out sector7 at this workflow's commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # The pin lags this file by one commit until Renovate bumps it, and the
+        # action fails unless it matches the commit it checks out (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@1b84db999e977925f4066c70a92ea9eb9dfb2966 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .sector7
-          sparse-checkout: /.github/actions/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - uses: ./.sector7/.github/actions/nix-setup
         with:
           runs-on: ${{ inputs.runs-on }}
@@ -96,7 +99,8 @@ jobs:
           # FM-2 fix: use --diff-filter=AM so renamed/modified ADR files are
           # also recognised as "touched", not just newly-added ones.
           # This list is used ONLY by the conflict-check step below.
-          TOUCHED_ADRS=$(git diff --name-only --diff-filter=AM "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB" || true)
+          # A failed diff fails the step, as it does in detect_new below.
+          TOUCHED_ADRS=$(git diff --name-only --diff-filter=AM "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB")
           if [ -z "$TOUCHED_ADRS" ]; then
             echo "has_touched_adrs=false" >> "$GITHUB_OUTPUT"
           else
@@ -114,15 +118,23 @@ jobs:
           # Use --diff-filter=A (added only) so that modified ADRs are NOT
           # passed to create-adr-placeholder, which would overwrite existing
           # ADR content with stub placeholder content (data loss).
-          NEW_ADRS=$(git diff --name-only --diff-filter=A "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB" || true)
+          # A failed diff fails the step. An empty list is a real answer, "this
+          # pull request adds no ADR": it releases the claims the pull request
+          # held, so it must never be how a failed diff reads.
+          NEW_ADRS=$(git diff --name-only --diff-filter=A "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB")
+          # Always written: the reserve step reads it even when the list is empty,
+          # because a pull request that dropped or renumbered its ADR releases its claim.
+          echo "$NEW_ADRS" > /tmp/new_adrs.txt
           if [ -z "$NEW_ADRS" ]; then
             echo "has_new_adrs=false" >> "$GITHUB_OUTPUT"
           else
             echo "has_new_adrs=true" >> "$GITHUB_OUTPUT"
-            echo "$NEW_ADRS" > /tmp/new_adrs.txt
             echo "Newly-added ADR files:"
             cat /tmp/new_adrs.txt
           fi
+      # Always runs, whatever the pull request touches: the audit is of the
+      # whole tree, and the reserve step below is gated on this step's output.
+      # An `if:` here would also stop a pull request's rows being released.
       - name: Check ADR number conflicts
         id: check
         uses: ./.sector7/.github/actions/check-adr-conflicts
@@ -135,7 +147,7 @@ jobs:
           adr_glob: ${{ inputs.adr_glob }}
           pr_number: ${{ inputs.pr_number }}
       - name: Create and push placeholder to main
-        if: steps.detect_new.outputs.has_new_adrs == 'true' && steps.check.outputs.has_conflict == 'false'
+        if: inputs.reservation_ref == '' && steps.detect_new.outputs.has_new_adrs == 'true' && steps.check.outputs.has_conflict == 'false'
         uses: ./.sector7/.github/actions/create-adr-placeholder
         with:
           adr_files: /tmp/new_adrs.txt
@@ -144,6 +156,25 @@ jobs:
           commit_message: ${{ inputs.commit_message }}
           base_branch: ${{ inputs.base_ref }}
           post-generate-command: ${{ inputs.post-generate-command }}
+      # Skipped when the audit found a conflict: that step already reported it.
+      # Runs with an empty added list too (see detect_new), to release claims.
+      - name: Reserve ADR numbers
+        id: reserve
+        if: inputs.reservation_ref != '' && steps.check.outputs.has_conflict == 'false'
+        uses: ./.sector7/.github/actions/reserve-adr-numbers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ inputs.repository }}
+        with:
+          adr_files: /tmp/new_adrs.txt
+          base_ref: ${{ inputs.base_ref }}
+          reservation_ref: ${{ inputs.reservation_ref }}
+          adr_glob: ${{ inputs.adr_glob }}
+          pr_number: ${{ inputs.pr_number }}
+          pr_url: ${{ inputs.pr_url }}
+          # The head this run is for. The action refuses a checkout that is
+          # not the pull request's head, instead of reading it as superseded.
+          expected_head: ${{ github.event.pull_request.head.sha }}
       - name: Post ADR check status comment
         if: always()
         env:
@@ -151,41 +182,14 @@ jobs:
           GH_REPO: ${{ inputs.repository }}
           HAS_TOUCHED_ADRS: ${{ steps.detect.outputs.has_touched_adrs }}
           HAS_CONFLICT: ${{ steps.check.outputs.has_conflict }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
+          RESERVATION_REF: ${{ inputs.reservation_ref }}
+          BASE_REF: ${{ inputs.base_ref }}
+          RESERVE_OUTCOME: ${{ steps.reserve.outcome }}
+          RESERVE_STALE: ${{ steps.reserve.outputs.stale }}
+          RESERVE_MESSAGE: ${{ steps.reserve.outputs.message }}
+          RESERVED_NUMBERS: ${{ steps.reserve.outputs.reserved_numbers }}
+          RELEASED_NUMBERS: ${{ steps.reserve.outputs.released_numbers }}
           PR_NUMBER: ${{ inputs.pr_number }}
           ADR_GLOB: ${{ inputs.adr_glob }}
-        run: |
-          set -euo pipefail
-
-          # Unique marker so we can find and update this comment on subsequent runs.
-          MARKER="<!-- adr-status-bot -->"
-
-          if [ "${HAS_CONFLICT}" = "true" ]; then
-            # Conflict body is already posted by the check-adr-conflicts action.
-            # Update our sticky comment to reflect the failure so it stays current.
-            body="${MARKER}
-          **ADR conflict check failed.** Duplicate ADR numbers were detected (full-tree audit of \`${ADR_GLOB}\`). See the conflict comment above for details."
-          elif [ "${HAS_TOUCHED_ADRS}" = "true" ]; then
-            body="${MARKER}
-          **ADR conflict check passed.** No duplicate ADR numbers detected (full-tree audit of \`${ADR_GLOB}\`)."
-          else
-            body="${MARKER}
-          **ADR conflict check ran.** No new or modified ADR files detected in this PR; full-tree audit of \`${ADR_GLOB}\` passed with no conflicts."
-          fi
-
-          # Look for an existing comment containing our marker.
-          COMMENT_ID=$(gh api \
-            "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
-            --paginate \
-            --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" \
-            | head -n1)
-
-          if [ -n "$COMMENT_ID" ]; then
-            # Update the existing comment in place.
-            gh api \
-              --method PATCH \
-              "repos/${GH_REPO}/issues/comments/${COMMENT_ID}" \
-              --field body="$body"
-          else
-            # First run: create a new comment.
-            gh pr comment "$PR_NUMBER" --body "$body" --repo "$GH_REPO"
-          fi
+        run: bash ./.sector7/.github/workflows/post-adr-status-comment.sh

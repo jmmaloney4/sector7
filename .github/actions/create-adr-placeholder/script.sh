@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
 ADR_FILES="${ADR_FILES:?ADR_FILES env var is required}"
 PR_URL="${PR_URL:?PR_URL env var is required}"

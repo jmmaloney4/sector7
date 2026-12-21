@@ -328,11 +328,17 @@ export function generateLiteLLMConfig(args: {
 					id: deployment.id,
 				},
 			);
-			addIfDefined(
-				modelInfo,
-				"base_model",
-				deployment.baseModel ?? deployment.providerModel,
-			);
+			// `null` is the explicit opt-out and wins over a `base_model` merged in
+			// from group/deployment `extraModelInfo`; `undefined` keeps the default.
+			if (deployment.baseModel === null) {
+				delete modelInfo.base_model;
+			} else {
+				addIfDefined(
+					modelInfo,
+					"base_model",
+					deployment.baseModel ?? deployment.providerModel,
+				);
+			}
 			addIfDefined(
 				modelInfo,
 				"access_groups",

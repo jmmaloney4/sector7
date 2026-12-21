@@ -1,0 +1,56 @@
+name: Reserve ADR Numbers
+description: Claims the ADR numbers a pull request adds in reservations.tsv on a branch this action owns, and never writes the base branch. A number is taken when a file with it is on the base branch or another open pull request has claimed it. Run it in a checkout of the pull request head, with the base branch fetched, and with GH_TOKEN and GH_REPO in the environment.
+inputs:
+  adr_files:
+    description: Path to a file listing the ADR files the pull request adds (one per line; may be empty)
+    required: true
+  base_ref:
+    description: Base branch the pull request targets (e.g. main). Read only; never written.
+    required: false
+    default: main
+  reservation_ref:
+    description: Branch that holds reservations.tsv (e.g. adr-reservations). Created as an orphan branch on the first claim. Must differ from base_ref.
+    required: true
+  adr_glob:
+    description: ADR file glob used to list the numbers already on the base branch (the caller's adr_glob)
+    required: true
+  pr_number:
+    description: Number of the pull request that owns the claim
+    required: true
+  expected_head:
+    description: Full sha of the pull request head this run is for (github.event.pull_request.head.sha). The action fails before writing when its checkout is neither that commit nor the pull request's current head.
+    required: true
+  pr_url:
+    description: Pull request URL (used in the commit message)
+    required: false
+    default: ''
+outputs:
+  has_conflict:
+    description: true when one of the numbers is taken. Nothing was written, and `message` says which number is taken and by whom.
+    value: ${{ steps.reserve.outputs.has_conflict }}
+  reserved_numbers:
+    description: Comma-separated numbers this pull request holds on the reservation branch after the run
+    value: ${{ steps.reserve.outputs.reserved_numbers }}
+  released_numbers:
+    description: Comma-separated numbers this run dropped from the registry (empty when none were released)
+    value: ${{ steps.reserve.outputs.released_numbers }}
+  message:
+    description: When has_conflict is true, the Markdown that says which number is taken and by whom
+    value: ${{ steps.reserve.outputs.message }}
+  stale:
+    description: true when the pull request head moved on before this run wrote. Nothing was written; the run for the newer head owns the claim.
+    value: ${{ steps.reserve.outputs.stale }}
+runs:
+  using: composite
+  steps:
+    - id: reserve
+      shell: bash
+      env:
+        ADR_FILES: ${{ inputs.adr_files }}
+        PR_URL: ${{ inputs.pr_url }}
+        PR_NUMBER: ${{ inputs.pr_number }}
+        EXPECTED_HEAD: ${{ inputs.expected_head }}
+        BASE_REF: ${{ inputs.base_ref }}
+        RESERVATION_REF: ${{ inputs.reservation_ref }}
+        ADR_GLOB: ${{ inputs.adr_glob }}
+      run: bash "$GITHUB_ACTION_PATH/script.sh"

@@ -29,7 +29,7 @@
       jackpkgs.projectRoot = ./.;
       jackpkgs.nodejs = {
         enable = true;
-        pnpmDepsHash = "sha256-25LKSChqN2qqfzz3JwEKbV0RbjkhS7wZxYlJfRUt/hE=";
+        pnpmDepsHash = "sha256-iN3u8uyngxzQ59Znd2V9fSR3uPZoTveVLNn8UaLWGi4=";
         projectRoot = ./.;
       };
       jackpkgs.checks.typescript.tsc.enable = true;
@@ -113,7 +113,7 @@
           # this tree is 83 MB / 6518 files (client-go + the Pulumi SDK), which
           # would roughly triple the repo. A stale hash reds this repo's CI,
           # never a consumer's.
-          vendorHash = "sha256-GG8/jyWDI3lHb9cjQwp/HABt+xNrjwcl5Y6m8oXKgf8=";
+          vendorHash = "sha256-5ZHxO3GQs9/dhGfSVmhXzBjD1jOxrLRi4o1rCialUU0=";
           subPackages = ["cmd/pulumi-resource-sector7"];
           meta.mainProgram = "pulumi-resource-sector7";
           # provider/version/version.go defaults Version to "dev" precisely so
@@ -262,10 +262,11 @@
         });
 
         # attic client resolution (patched build) and watch-store memory cap + restart
-        # (room-of-requirement/seven#378).
+        # (room-of-requirement/seven#378); push-attic-cache's deadline, typed outcome
+        # and per-path host lock (cavinsresearch/zeus#7196).
         checks.gha-attic-watch-store =
           pkgs.runCommand "gha-attic-watch-store" {
-            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git];
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git pkgs.util-linux];
             ATTIC_ACTIONS_ROOT = "${./.github/actions}";
           } ''
             set -euo pipefail
@@ -276,6 +277,7 @@
             bash -n "$ATTIC_ACTIONS_ROOT/push-attic-cache/main.sh"
             bash "$setup/test-supervise-attic-watch-store.sh"
             bash "$setup/test-resolve-attic-client.sh"
+            bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-push-attic-cache.sh"
             touch $out
           '';
 
@@ -324,6 +326,32 @@
             touch $out
           '';
 
+        # eager-checkout: the `.sector7` checkout of every reusable workflow is the
+        # workflow's commit with every object fetched, a failed fetch is retried under
+        # a deadline, and nothing is left for the next step when it fails
+        # (cavinsresearch/zeus#7549). The action's check-workflows.sh holds the
+        # workflow files to the step it replaced and to one commit of it.
+        checks.gha-eager-checkout =
+          pkgs.runCommand "gha-eager-checkout" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.findutils
+              pkgs.gawk
+              pkgs.gnugrep
+              pkgs.gnused
+              pkgs.git
+            ];
+            CHECKOUT_ACTION = "${./.github/actions/eager-checkout}";
+            WORKFLOWS = "${./.github/workflows}";
+          } ''
+            set -euo pipefail
+            bash -n "$CHECKOUT_ACTION/main.sh"
+            bash "$CHECKOUT_ACTION/test-main.sh"
+            bash "$CHECKOUT_ACTION/check-workflows.sh" "$WORKFLOWS"
+            touch $out
+          '';
+
         # The `stacks` allow-list scopes the Pulumi matrix, and a filter that
         # names a missing stack or leaves no stack at all is refused.
         checks.gha-detect-pulumi-stacks =
@@ -340,6 +368,21 @@
         # preview_only default-true: both pulumi up steps must keep the
         # !inputs.preview_only guard, and concurrency must not key off
         # github.event_name == workflow_call (never true in a called workflow).
+        # node_modules: nix (default) links the caller's tree and fails (never
+        # installs) when it cannot; pnpm installs; package manager none does
+        # nothing in either mode (room-of-requirement/seven#1068).
+        checks.gha-pulumi-node-modules =
+          pkgs.runCommand "gha-pulumi-node-modules" {
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gawk pkgs.gnugrep];
+            SETUP_ACTION = "${./.github/actions/pulumi-setup-v2}";
+            PULUMI_WORKFLOW = "${./.github/workflows/pulumi.yml}";
+          } ''
+            set -euo pipefail
+            bash -n "$SETUP_ACTION/node-modules.sh"
+            bash "$SETUP_ACTION/test-node-modules.sh"
+            touch $out
+          '';
+
         checks.gha-pulumi-preview-only =
           pkgs.runCommand "gha-pulumi-preview-only" {
             nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gawk pkgs.gnugrep];
@@ -398,6 +441,47 @@
             bash -n "$ADR_PLACEHOLDER_ROOT/script.sh"
             bash -n "$ADR_PLACEHOLDER_ROOT/test.sh"
             bash "$ADR_PLACEHOLDER_ROOT/test.sh"
+            touch $out
+          '';
+
+        # ADR number claims never give one number to two pull requests: one
+        # fast-forward-only push per run, a lost race is re-read, a stale run
+        # writes nothing, and so does every refusal. Local git remotes and a
+        # fake `gh` only; nothing here contacts GitHub.
+        checks.gha-post-adr-status-comment =
+          pkgs.runCommand "gha-post-adr-status-comment" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.gnugrep
+            ];
+            ADR_STATUS_ROOT = "${./.github/workflows}";
+            ADR_WORKFLOW = "${./.github/workflows/adr-management.yml}";
+          } ''
+            set -euo pipefail
+            bash -n "$ADR_STATUS_ROOT/post-adr-status-comment.sh"
+            bash -n "$ADR_STATUS_ROOT/post-adr-status-comment-body.sh"
+            bash -n "$ADR_STATUS_ROOT/test-post-adr-status-comment.sh"
+            ADR_WORKFLOW="$ADR_WORKFLOW" bash "$ADR_STATUS_ROOT/test-post-adr-status-comment.sh"
+            touch $out
+          '';
+
+        checks.gha-reserve-adr-numbers =
+          pkgs.runCommand "gha-reserve-adr-numbers" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.gawk
+              pkgs.git
+              pkgs.gnugrep
+              pkgs.gnused
+            ];
+            ADR_RESERVE_ROOT = "${./.github/actions/reserve-adr-numbers}";
+            ADR_WORKFLOW = "${./.github/workflows/adr-management.yml}";
+          } ''
+            set -euo pipefail
+            bash -n "$ADR_RESERVE_ROOT/script.sh"
+            bash -n "$ADR_RESERVE_ROOT/test.sh"
+            bash "$ADR_RESERVE_ROOT/test.sh"
             touch $out
           '';
 

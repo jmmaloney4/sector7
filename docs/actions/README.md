@@ -196,6 +196,39 @@ Write the bearer token to `niks3-auth-token-path` in an earlier step (`umask 077
 
 Do not use `Mic92/niks3-action` / `niks3-hook` here: those register a Nix `post-build-hook`, which on these multi-user daemon runners runs as root and fails the build on upload errors. Same reason `nix-setup` uses `attic watch-store` instead of a post-build-hook.
 
+### The `.sector7` checkout: `eager-checkout`
+
+Every reusable workflow here checks sector7 out at `.sector7` before it runs its own actions, from the workflow's own commit (`job.workflow_repository` and `job.workflow_sha`), so a caller's pin on the workflow pins every action it runs (zeus#5442). That step is the composite action `.github/actions/eager-checkout` (cavinsresearch/zeus#7549). It is not `actions/checkout` with `sparse-checkout`: that one fetches with `--filter=blob:none` and lets `git checkout` fetch the blobs lazily, a second network call with no deadline and no retry, which failed zeus's `nix.yml` three times on 2026-12-18 after about five minutes each (`SSL connection timeout`, then `could not fetch … from promisor remote`).
+
+- One `git fetch --depth=1` of the commit with no filter, so the commit, its trees and all of its blobs arrive together (about 1 MB for sector7), under a 120 s deadline. Three attempts, 5 s and then 15 s apart: 6 min 20 s at the worst, against the 5 min the old step spent on one unbounded call.
+- The same sparse layout as before: only `/.github/actions/` lands on disk. That stays on purpose, because `nix-setup/resolve-attic-client.sh` builds the patched attic client from `flake.nix` when the checkout has one and takes nixpkgs' when it does not.
+- Then four checks, each failing the step and removing the checkout: the repository is not a partial clone, asked before the checkout, which is the first command that could wait on the network for an object; HEAD is the requested commit; a walk over every object of the commit (`git rev-list --objects --missing=print`) finds none missing; and the copy of the action that ran is the one the commit ships, file for file (below).
+- `ref` must be a full commit SHA and `path` a plain directory path under the workspace, with no `.` or `..` segment, so the workspace itself cannot be named. Both are refused before any fetch, and so is a file, or a directory that is not a git checkout, already at `path`: it is left alone. A checkout there is replaced.
+- The token (`github.token` by default) is read once and unset. The fetch process gets the header derived from it, as a git config entry after any the job's environment already holds; no other command of the step sees it, and nothing of it is written under `.git`. sector7 is public, so any valid token reads it.
+- When the step fails, nothing is left at `path`, and the error says so. The error is a workflow command on stdout, where the runner reads it, so it is also an annotation on the step.
+
+Inputs:
+
+- **repository** (required): `owner/repo`.
+- **ref** (required): the full commit SHA.
+- **path**: `.sector7`. A directory under the workspace.
+- **sparse-checkout**: `/.github/actions/`. Non-cone patterns, one per line; empty checks out the whole tree.
+- **token**: `${{ github.token }}`. Read access to the repository, given to the fetch alone.
+
+The workflows reference the action by SHA, because a step's `uses:` takes no expressions and the action has to exist before the checkout that would provide it:
+
+```yaml
+- name: check out sector7 at this workflow's commit
+  uses: jmmaloney4/sector7/.github/actions/eager-checkout@<sha> # main
+  with:
+    repository: ${{ job.workflow_repository }}
+    ref: ${{ job.workflow_sha }}
+```
+
+So the pin lags the workflow file by one commit, as the `push-nix-image.yml` pin in `nix.yml` does, until Renovate bumps it. A change to the action therefore goes as two commits in one pull request: the action's change, then the workflows re-pinned to that commit. The action holds the two together. Its last check compares the copy that ran (`GITHUB_ACTION_PATH`) with `.github/actions/eager-checkout` in the checked-out commit, as git blob hashes and paths, so a workflow still pinned to another commit of the action fails its first step. A change to the action then cannot reach `main` without having run in a job.
+
+`checks.gha-eager-checkout` runs the action's tests (`test-main.sh`, against local `file://` origins) and `check-workflows.sh`, which fails if an `actions/checkout` step in a workflow file has `path: .sector7` again, or if the workflows do not use one commit of the action. It reads each step as text, comment lines aside.
+
 ### 📦 `pnpm.yml`
 
 - **Path**: `.github/workflows/pnpm.yml` (callable-only)
@@ -374,7 +407,13 @@ jobs:
   - `"npm"`: Use npm
   - `"none"`: Skip dependency installation (for non-Node.js Pulumi projects)
 
-**Caller flake contract:** The workflow requires a `ci-pulumi` dev shell in the caller repository. That shell must provide `pulumi`, `jq`, and the selected Node.js package manager (`pnpm` or `npm`). When `nodejs_package_manager` is `"none"`, no Node.js package manager is required.
+**Optional `node_modules`** (default `"nix"`): where each job's `node_modules` comes from.
+
+- `"nix"` (default): run `ci-node-modules-link` from the caller's `.#ci-pulumi`. It links the caller's Nix-built `node_modules` tree (read-only store paths) into the checkout instead of installing. That removes 0.45-0.66 GB of runner disk writes per preview job (measured on zeus and seven, room-of-requirement/seven#1068). Callers get the command from jackpkgs by setting `jackpkgs.nodejs.ciNodeModulesLink = true` (jackpkgs#527). It requires `nodejs_package_manager: pnpm`. The job **fails**, and never falls back to an install, if the shell lacks the command or the command refuses (for example, its lockfile differs from the one the tree was built from).
+- `"pnpm"`: install with `nodejs_package_manager` on every job (`pnpm install --frozen-lockfile` or `npm ci`). This is the opt-out, and the mode an `npm` caller must pass.
+- With `nodejs_package_manager: "none"`, neither mode does anything.
+
+**Caller flake contract:** The workflow requires a `ci-pulumi` dev shell in the caller repository. That shell must provide `pulumi`, `jq`, and the selected Node.js package manager (`pnpm` or `npm`); with `node_modules: nix` (the default), it must also provide `ci-node-modules-link` when `nodejs_package_manager` is `"pnpm"`. When `nodejs_package_manager` is `"none"`, no Node.js package manager is required.
 
 **Note**: Ensure each Pulumi stack defines `gcp:project` in its stack configuration to specify the target GCP project.
 
@@ -495,7 +534,7 @@ jobs:
 ### 🧾 `adr-management.yml`
 
 - **Path**: `.github/workflows/adr-management.yml` (callable-only)
-- **Purpose**: Reserve ADR numbers by creating placeholder ADR files on the base branch and comment on PRs when ADR numbers conflict
+- **Purpose**: Reserve ADR numbers and comment on PRs when ADR numbers conflict. By default a placeholder ADR file is pushed to the base branch; with `reservation_ref` the numbers are claimed in a registry on a branch the bot owns instead, and the base branch is never written ([reservation registry](#reservation-registry-reservation_ref))
 - **Important**: This workflow runs under `workflow_call`, so the caller must pass PR context (`pr_number`, `pr_url`, and a PR head `ref`).
 - **Required inputs**:
   - **repository**: Repository to checkout (`owner/repo`), typically `${{ github.repository }}`
@@ -505,8 +544,10 @@ jobs:
 - **Optional inputs**:
   - **runs-on**: Runner label(s) (defaults to `["self-hosted","heavy"]`). Self-hosted ARC runners must include a tier label: `light` or `heavy`.
   - **base_ref**: Base branch/ref to compare against (defaults to `main`)
-  - **adr_glob**: ADR file glob to watch (defaults to `docs/internal/decisions/*.md`)
+  - **adr_glob**: ADR file glob to watch (defaults to `docs/internal/designs/*.md`, this repo's ADR directory; pass the consumer's)
   - **post-generate-command**: Optional bash run after the placeholder stub is written and before commit (forwarded to `create-adr-placeholder`; default empty)
+  - **commit_message**: Custom commit message for the placeholder commit (default empty)
+  - **reservation_ref**: Branch that holds the reservation registry (e.g. `adr-reservations`; default empty). When set, no placeholder is written; see [reservation registry](#reservation-registry-reservation_ref)
 
 The reusable workflow's `Create and push placeholder` step calls the composite action
 `.github/actions/create-adr-placeholder` (also usable directly from a caller workflow) and forwards the `post-generate-command` input to it.
@@ -541,6 +582,23 @@ Example hook (also cited in `action.yml`):
 
 When you call `adr-management.yml`, pass the same `post-generate-command` value on the workflow's `with:` map (see below) instead of invoking the composite action directly.
 
+#### Reservation registry: `reservation_ref`
+
+Set `reservation_ref` when a bot commit on the base branch is unwanted. A consumer that merges only through a merge train is requeued by every commit that lands on the base branch while its batch is gating, so for it a placeholder per ADR costs more than the number it reserves. In this mode the base branch is never written, and `commit_message` and `post-generate-command` are not used.
+
+- **Registry**: `reservations.tsv` on the reservation branch, an orphan branch created on the first claim. One row per number claimed by an open pull request: the number, the path of the ADR file that pull request adds, the pull request number, and the date reserved (UTC). Read it with `gh api "repos/<owner>/<repo>/contents/reservations.tsv?ref=adr-reservations" --jq .content | base64 -d`.
+- **A number is taken** when a file with it is on `base_ref`, or when another open pull request holds a row for it. The status comment names the holder (`reserved by #7514` with its path, or `already on main` with the file there) and the job fails.
+- **One claim, one push**: a run replaces the whole file in a single fast-forward-only push, so two runs that want one number cannot both get it. The run that loses the push reads the registry again (up to five times), finds the winner's row, and reports the conflict without writing.
+- **Rows are dropped** once they protect nothing: the number has reached `base_ref`, the pull request is no longer open, or the pull request no longer adds the file (it was renamed or renumbered). Every run drops whatever it reads, so a number is not held by a closed pull request. A row is dropped by a run, so a trigger that filters on paths leaves a row in place once the pull request's diff stops touching them: it then goes at that pull request's next run, or at the next run after it closes or its number reaches `base_ref`.
+- **A superseded run writes nothing**: when the pull request's head has moved on by the time a run is about to write, the run for the newer head owns the claim and the comment says so. A head that cannot be read fails the job instead of reading as not moved.
+- **The checkout must be the pull request's head**: the workflow passes `expected_head`, the head the event named, and the action fails before writing when its checkout is neither that commit nor the pull request's current head. Otherwise a caller that checked out something else (the merge ref, say) would read as superseded on every run and never reserve anything.
+- **Not enforced at merge**: like the placeholder stub, the registry is checked when this workflow runs for a pull request, not when the pull request merges.
+- **Delete the reservation branch and every claim is lost.** The next claim recreates it as an orphan branch, so a number held by an open pull request looks free until that pull request's next run claims it again.
+
+The step needs a token that can push the reservation branch (`contents: write`). A run whose token is read-only, such as a pull request from a fork under the `pull_request` event, fails the reservation step; the comment says nothing was written.
+
+The step is the composite action `.github/actions/reserve-adr-numbers`. Its inputs are `adr_files` (a file listing the ADR files the pull request adds, one per line; may be empty), `base_ref`, `reservation_ref`, `adr_glob`, `pr_number`, `expected_head` (the full sha of the pull request head the run is for), and `pr_url`, and it needs `GH_TOKEN` and `GH_REPO` in the environment. It runs in a checkout of the pull request head with the base branch fetched. Its outputs are `has_conflict`, `message` (the Markdown that names the holder), `reserved_numbers` and `stale`.
+
 #### Minimal consumer workflow (copy-paste)
 
 ```yaml
@@ -567,6 +625,7 @@ jobs:
       pr_number: ${{ github.event.pull_request.number }}
       pr_url: ${{ github.event.pull_request.html_url }}
       # post-generate-command: nix fmt && python scripts/generate_internal_indexes.py
+      # reservation_ref: adr-reservations  # claim numbers in the registry; no stub on the base branch
 ```
 
 #### Security: `pull_request_target` and fork PRs
@@ -584,14 +643,23 @@ attack surface: a malicious fork PR could try to abuse the write token that
 
 The ADR workflow only reads file *names* from the PR head — it never executes
 any code from the PR branch. The only privileged operation is pushing a
-placeholder commit to the base branch. There is no `npm install`, `make`, or
-shell execution of PR-provided content.
+placeholder commit to the base branch, or with `reservation_ref` a commit to
+the reservation branch. There is no `npm install`, `make`, or shell execution
+of PR-provided content. (`post-generate-command` is the caller's own command,
+not the pull request's.)
 
 **Residual risk:**
 
 A malicious PR could craft ADR filenames designed to exploit shell handling in
 the conflict-check or placeholder scripts (path traversal, injection via unusual
-characters). The scripts include path safety checks to mitigate this.
+characters). The scripts include path safety checks to mitigate this. In the
+reservation registry a file path is repeated in a commit message and a PR
+comment, so a path outside `[A-Za-z0-9._-]` segments ending in `.md` is
+refused rather than escaped. That rule is for the files a pull request adds. A
+file already on the base branch is only read: whatever it is called, its
+number is taken; the status comment names it as
+`(omitted: not a path this action can repeat)` when its path is outside that
+rule.
 
 **Available mitigations (recommended for public repos):**
 

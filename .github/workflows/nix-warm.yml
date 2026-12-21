@@ -80,14 +80,12 @@ jobs:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
       - name: check out sector7 at this workflow's commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # The pin lags this file by one commit until Renovate bumps it, and the
+        # action fails unless it matches the commit it checks out (zeus#7549).
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@1b84db999e977925f4066c70a92ea9eb9dfb2966 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .sector7
-          sparse-checkout: /.github/actions/
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       # No attic creds here: nix-build-attr-v2 below starts the cache pusher.
       - uses: ./.sector7/.github/actions/nix-setup
         with:

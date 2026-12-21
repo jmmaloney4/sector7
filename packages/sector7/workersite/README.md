@@ -279,28 +279,32 @@ redirects: [
 - `zoneId` is required
 - Cloudflare manages the DNS record associated with each custom-domain binding
 - This avoids the redundant-record `409 Conflict` problem tracked in issue `#113`
+- Each custom domain states `enabled` and `previewsEnabled`. Under `@pulumi/cloudflare` 6.24 and later, a domain that leaves them unset shows an update on every preview, and no apply clears it.
+- A custom domain is replaced delete-first. Its id is deterministic per hostname, so a create-before-delete replace would create the domain and then delete it.
 
 ## Configuration reference
 
 ### `WorkerSiteArgs`
 
-| Field                      | Type                        | Required    | Description                                                                  |
-| -------------------------- | --------------------------- | ----------- | ---------------------------------------------------------------------------- |
-| `accountId`                | `string`                    | Yes         | Cloudflare account ID                                                        |
-| `zoneId`                   | `string`                    | Yes         | Cloudflare zone ID required by `WorkersCustomDomain`                         |
-| `name`                     | `string`                    | Yes         | Name for the Worker and related resources                                    |
-| `domains`                  | `string[]`                  | Yes         | Hostnames to bind to the Worker                                              |
-| `r2Bucket.bucketName`      | `string`                    | Yes         | R2 bucket name                                                               |
-| `r2Bucket.create`          | `boolean`                   | No          | Create the bucket if it does not already exist                               |
-| `r2Bucket.prefix`          | `string`                    | No          | Prefix prepended to generated-script object lookups                          |
-| `githubIdentityProviderId` | `string`                    | Conditional | Pre-existing GitHub IDP UUID; mutually exclusive with `githubOAuthConfig`    |
-| `githubOAuthConfig`        | `GithubOAuthConfig`         | Conditional | Auto-create a GitHub IDP; mutually exclusive with `githubIdentityProviderId` |
-| `githubOrganizations`      | `string[]`                  | Conditional | Required when a path uses `github-org`                                       |
-| `paths`                    | `PathConfig[]`              | No          | Access-control rules; omit for fully public sites                            |
-| `cacheTtlSeconds`          | `number`                    | No          | Cache TTL for generated Worker responses                                     |
-| `redirects`                | `RedirectRule[]`            | No          | Host redirects for the generated Worker                                      |
-| `workerScript`             | `WorkerScriptConfig`        | No          | Custom Worker source and extra bindings                                      |
-| `observability`            | `WorkerObservabilityConfig` | No          | Worker observability and log sampling settings                               |
+| Field                         | Type                        | Required    | Description                                                                  |
+| ----------------------------- | --------------------------- | ----------- | ---------------------------------------------------------------------------- |
+| `accountId`                   | `string`                    | Yes         | Cloudflare account ID                                                        |
+| `zoneId`                      | `string`                    | Yes         | Cloudflare zone ID required by `WorkersCustomDomain`                         |
+| `name`                        | `string`                    | Yes         | Name for the Worker and related resources                                    |
+| `domains`                     | `string[]`                  | Yes         | Hostnames to bind to the Worker                                              |
+| `customDomainEnabled`         | `boolean`                   | No          | Whether each custom domain serves the Worker; defaults to `true`             |
+| `customDomainPreviewsEnabled` | `boolean`                   | No          | Whether preview URLs answer on each custom domain; defaults to `false`       |
+| `r2Bucket.bucketName`         | `string`                    | Yes         | R2 bucket name                                                               |
+| `r2Bucket.create`             | `boolean`                   | No          | Create the bucket if it does not already exist                               |
+| `r2Bucket.prefix`             | `string`                    | No          | Prefix prepended to generated-script object lookups                          |
+| `githubIdentityProviderId`    | `string`                    | Conditional | Pre-existing GitHub IDP UUID; mutually exclusive with `githubOAuthConfig`    |
+| `githubOAuthConfig`           | `GithubOAuthConfig`         | Conditional | Auto-create a GitHub IDP; mutually exclusive with `githubIdentityProviderId` |
+| `githubOrganizations`         | `string[]`                  | Conditional | Required when a path uses `github-org`                                       |
+| `paths`                       | `PathConfig[]`              | No          | Access-control rules; omit for fully public sites                            |
+| `cacheTtlSeconds`             | `number`                    | No          | Cache TTL for generated Worker responses                                     |
+| `redirects`                   | `RedirectRule[]`            | No          | Host redirects for the generated Worker                                      |
+| `workerScript`                | `WorkerScriptConfig`        | No          | Custom Worker source and extra bindings                                      |
+| `observability`               | `WorkerObservabilityConfig` | No          | Worker observability and log sampling settings                               |
 
 ### `GithubOAuthConfig`
 
