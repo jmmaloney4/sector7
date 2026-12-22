@@ -253,7 +253,8 @@ owner_adds_path() {
   load_owner_pr_files "$owner"
   status=${pr_file_status[$key]:-}
   if [ -n "${pr_files_truncated[$owner]:-}" ] && [ -z "$status" ]; then
-    die "pull request #${owner} file listing may be truncated and does not include ${path}; nothing was written. Re-run the job"
+    # Truncation hides whether the path is still added; keep the row (fail closed).
+    return 0
   fi
   case $status in
   added | renamed | copied) return 0 ;;
