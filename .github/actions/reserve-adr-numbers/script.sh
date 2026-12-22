@@ -207,6 +207,63 @@ reservation_tip() {
   esac
 }
 
+# Caches each open owner pull request's file listing (one GitHub lookup per
+# owner per run). An empty listing while the pull request still reports
+# changed files is inconclusive and must not release a row.
+declare -A pr_files_loaded=()
+declare -A pr_file_status=()
+declare -A pr_files_count=()
+declare -A pr_files_truncated=()
+
+load_owner_pr_files() {
+  local owner=$1
+  [ -z "${pr_files_loaded[$owner]:-}" ] || return 0
+  local listing rc=0 count=0 filename status
+  listing=$(
+    gh api "repos/${GH_REPO}/pulls/${owner}/files" --paginate \
+      --jq '.[] | [.filename, .status] | @tsv'
+  ) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$listing" >&2
+    die "could not list files for pull request #${owner}; nothing was written. Re-run the job"
+  fi
+  while IFS=$'\t' read -r filename status || [ -n "$filename" ]; do
+    [ -n "$filename" ] || continue
+    count=$((count + 1))
+    pr_file_status["${owner}:${filename}"]="$status"
+  done <<<"$listing"
+  pr_files_count[$owner]=$count
+  local changed
+  changed=$(gh pr view "$owner" --json changedFiles --jq .changedFiles) ||
+    die "could not read changedFiles for pull request #${owner}; nothing was written. Re-run the job"
+  [[ $changed =~ ^[0-9]+$ ]] ||
+    die "pull request #${owner} reported changedFiles '${changed}', not a count; nothing was written. Re-run the job"
+  if [ "$count" -eq 0 ]; then
+    if [ "$changed" -gt 0 ]; then
+      die "pull request #${owner} reports ${changed} changed files but the file listing was empty; nothing was written. Re-run the job"
+    fi
+  elif [ "$changed" -gt "$count" ]; then
+    pr_files_truncated[$owner]=1
+  elif [ "$count" -ge 3000 ]; then
+    pr_files_truncated[$owner]=1
+  fi
+  pr_files_loaded[$owner]=1
+}
+
+owner_adds_path() {
+  local owner=$1 path=$2 key="${1}:${2}" status
+  load_owner_pr_files "$owner"
+  status=${pr_file_status[$key]:-}
+  if [ -n "${pr_files_truncated[$owner]:-}" ] && [ -z "$status" ]; then
+    # Truncation hides whether the path is still added; keep the row (fail closed).
+    return 0
+  fi
+  case $status in
+  added | renamed | copied) return 0 ;;
+  esac
+  return 1
+}
+
 # Sets tip, base_tree and registry_old from the reservation branch.
 load_registry() {
   tip=$(reservation_tip) ||
@@ -282,6 +339,10 @@ decide() {
         die "could not look up pull request #${owner}, which holds ADR ${number}; nothing was written. Re-run the job"
       if [ "$state" != "OPEN" ]; then
         released+=("${number} (#${owner} ${state})")
+        released_number_keys+=("$number")
+        drop=true
+      elif ! owner_adds_path "$owner" "${row_path_of[$number]}"; then
+        released+=("${number} (#${owner} no longer adds it)")
         released_number_keys+=("$number")
         drop=true
       fi
