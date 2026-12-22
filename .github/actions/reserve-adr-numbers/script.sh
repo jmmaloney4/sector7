@@ -207,30 +207,47 @@ reservation_tip() {
   esac
 }
 
-# Caches paths each open owner pull request adds (status added), one GitHub
-# lookup per owner per run.
-declare -A pr_added_paths_loaded=()
-declare -A pr_added_path=()
+# Caches each open owner pull request's file listing (one GitHub lookup per
+# owner per run). An empty listing while the pull request still reports
+# changed files is inconclusive and must not release a row.
+declare -A pr_files_loaded=()
+declare -A pr_file_status=()
+declare -A pr_files_count=()
+
+load_owner_pr_files() {
+  local owner=$1
+  [ -z "${pr_files_loaded[$owner]:-}" ] || return 0
+  local listing rc=0 count=0 filename status
+  listing=$(
+    gh api "repos/${GH_REPO}/pulls/${owner}/files" --paginate \
+      --jq '.[] | [.filename, .status] | @tsv'
+  ) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$listing" >&2
+    die "could not list files for pull request #${owner}; nothing was written. Re-run the job"
+  fi
+  while IFS=$'\t' read -r filename status || [ -n "$filename" ]; do
+    [ -n "$filename" ] || continue
+    count=$((count + 1))
+    pr_file_status["${owner}:${filename}"]="$status"
+  done <<<"$listing"
+  pr_files_count[$owner]=$count
+  if [ "$count" -eq 0 ]; then
+    local changed
+    changed=$(gh pr view "$owner" --json changedFiles --jq .changedFiles) ||
+      die "could not read changedFiles for pull request #${owner}; nothing was written. Re-run the job"
+    if [ "$changed" -gt 0 ]; then
+      die "pull request #${owner} reports ${changed} changed files but the file listing was empty; nothing was written. Re-run the job"
+    fi
+  fi
+  pr_files_loaded[$owner]=1
+}
 
 owner_adds_path() {
-  local owner=$1 path=$2 key="${1}:${2}"
-  if [ -z "${pr_added_paths_loaded[$owner]:-}" ]; then
-    pr_added_paths_loaded[$owner]=1
-    local listing rc=0
-    listing=$(
-      gh api "repos/${GH_REPO}/pulls/${owner}/files" --paginate \
-        --jq '.[] | select(.status == "added") | .filename'
-    ) || rc=$?
-    if [ "$rc" -ne 0 ]; then
-      printf '%s\n' "$listing" >&2
-      die "could not list files for pull request #${owner}; nothing was written. Re-run the job"
-    fi
-    while IFS= read -r added_path || [ -n "$added_path" ]; do
-      [ -n "$added_path" ] || continue
-      pr_added_path["${owner}:${added_path}"]=1
-    done <<<"$listing"
-  fi
-  [ -n "${pr_added_path[$key]:-}" ]
+  local owner=$1 path=$2 key="${1}:${2}" status
+  load_owner_pr_files "$owner"
+  status=${pr_file_status[$key]:-}
+  [ "$status" = "added" ]
 }
 
 # Sets tip, base_tree and registry_old from the reservation branch.

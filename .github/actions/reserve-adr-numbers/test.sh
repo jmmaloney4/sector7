@@ -74,8 +74,9 @@ empty_list="$workdir/empty.txt"
 # and refuses every other call. A missing state file is a failed lookup.
 pr_states="$workdir/pr-states"
 pr_files="$workdir/pr-files"
+pr_changed="$workdir/pr-changed"
 pr_files_calls="$workdir/pr-files-calls"
-mkdir -p "$pr_states" "$pr_files"
+mkdir -p "$pr_states" "$pr_files" "$pr_changed"
 : >"$pr_files_calls"
 bin="$workdir/bin"
 mkdir -p "$bin"
@@ -90,12 +91,18 @@ set -euo pipefail
 if [[ $1 == pr && $2 == view && $4 == --json && $5 == state && $6 == --jq && $7 == .state ]]; then
   exec cat "$PR_STATES/$3"
 fi
+if [[ $1 == pr && $2 == view && $4 == --json && $5 == changedFiles && $6 == --jq && $7 == .changedFiles ]]; then
+  exec cat "$PR_CHANGED/$3"
+fi
 if [[ $1 == api && $2 =~ ^repos/[^/]+/[^/]+/pulls/([0-9]+)/files$ ]]; then
   pr=${BASH_REMATCH[1]}
   echo "$pr" >>"$PR_FILES_CALLS"
-  if [[ ${PR_FILES_FAIL:-} == "$pr" ]]; then
+  if [[ -n ${PR_FILES_FAIL:-} && ( ${PR_FILES_FAIL} == all || ${PR_FILES_FAIL} == "$pr" ) ]]; then
     echo "fatal: simulated files API failure" >&2
     exit 1
+  fi
+  if [[ ${PR_FILES_EMPTY:-} == "$pr" ]]; then
+    exec printf '[]\n'
   fi
   json="$PR_FILES/$pr.json"
   [[ -f $json ]] || exec printf '[]\n'
@@ -116,6 +123,7 @@ FAKE
 chmod +x "$bin/gh"
 export PR_STATES="$pr_states"
 export PR_FILES="$pr_files"
+export PR_CHANGED="$pr_changed"
 export PR_FILES_CALLS="$pr_files_calls"
 
 # A base branch that already holds two numbered ADRs.
@@ -152,7 +160,13 @@ record_pr_added_files() {
     [ -n "$path" ] || continue
     json=$(jq -c --arg f "$path" '. + [{filename: $f, status: "added"}]' <<<"$json")
   done <"$list"
+  removed=$(git -C "$workdir/$clone" diff --name-only --diff-filter=D origin/main..HEAD -- "$GLOB" || true)
+  while IFS= read -r path || [ -n "$path" ]; do
+    [ -n "$path" ] || continue
+    json=$(jq -c --arg f "$path" '. + [{filename: $f, status: "removed"}]' <<<"$json")
+  done <<<"$removed"
   printf '%s\n' "$json" >"$pr_files/$pr.json"
+  git -C "$workdir/$clone" diff --name-only origin/main..HEAD | wc -l | tr -d ' ' >"$pr_changed/$pr"
 }
 
 publish() {
@@ -748,9 +762,9 @@ new_pr pr_stale2 7556
 add_adr pr_stale2 435-takeover.md
 publish pr_stale2 7556
 files_fail_tip=$(reservation_tip)
-PR_FILES_FAIL=7555 run_pr pr_stale2 7556
+PR_FILES_FAIL=all run_pr pr_stale2 7556
 expect_rc 1
-expect_log 'could not list files for pull request #7555'
+expect_log 'could not list files for pull request #'
 [ "$(reservation_tip)" = "$files_fail_tip" ] || fail "a failed file listing must not write"
 unset PR_FILES_FAIL
 : >"$pr_files_calls"
