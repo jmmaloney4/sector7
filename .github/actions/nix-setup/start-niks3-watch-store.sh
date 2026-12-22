@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start a best-effort incremental niks3 push for store paths realised during
+# Start a best-effort incremental niks3 push for store paths realized during
 # this job. niks3 has no `watch-store` command; the streaming equivalent is
 # `niks3 push --stdin` fed from inotify on /nix/store.
 #
@@ -133,7 +133,7 @@ setsid env -i "${watch_env[@]}" \
           .* | *.lock) continue ;;
         esac
         # Nix store path names are <32-char hash>-<name>. Keep .drv
-        # (real store paths); skip *.lock (transient realisation locks)
+        # (real store paths); skip *.lock (transient realization locks)
         # so niks3 push --stdin cannot SIGPIPE the watcher.
 
         case "$name" in

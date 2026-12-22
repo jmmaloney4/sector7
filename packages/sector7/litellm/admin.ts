@@ -1,7 +1,7 @@
 // LiteLLM admin resources.
 //
 // These were previously Pulumi *dynamic* providers: the CRUD logic lived here
-// in TypeScript, and Pulumi serialised the provider closure into stack state
+// in TypeScript, and Pulumi serialized the provider closure into stack state
 // under `__provider`, re-executing it on `refresh` and `delete`. That froze a
 // machine-specific absolute path — resolved once from a git worktree — into
 // state, and `pulumi refresh` on litellm/prod began failing with
@@ -48,13 +48,13 @@ function pluginOpts(
  * Build the fully-resolved inputs for a team.
  *
  * NOTE on `maxBudget`: this deliberately passes the value through rather than
- * normalising `undefined` to `""`. The dynamic provider used empty sentinels
+ * normalizing `undefined` to `""`. The dynamic provider used empty sentinels
  * (`""` / `[]` / `{}`) so its callbacks never saw `undefined`, which gave
  * `maxBudget` the TypeScript type `number | ""`. A Pulumi schema cannot express
  * that union — the plugin models it as an optional number — and the string
  * sentinel does not decode, failing at `Check`.
  *
- * The `?? []` / `?? {}` normalisations below are deliberately KEPT: those
+ * The `?? []` / `?? {}` normalizations below are deliberately KEPT: those
  * sentinels are valid values of their own types, and retaining them means the
  * migrated state and the new inputs match exactly, so the retype diffs to
  * nothing.

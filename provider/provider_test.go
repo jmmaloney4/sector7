@@ -20,8 +20,8 @@ const kubeBackedResourceCount = 4
 // Every resource carrying a kube.Transport field must be registered WITH a
 // transport, not as a bare struct literal.
 //
-// This is a structural check rather than a behavioural one because the bug it
-// guards is structural, and nothing behavioural caught it. `litellm.KeyRecord{}`
+// This is a structural check rather than a behavioral one because the bug it
+// guards is structural, and nothing behavioral caught it. `litellm.KeyRecord{}`
 // and three siblings shipped with a nil Transport from the provider's first
 // release and survived five of them:
 //

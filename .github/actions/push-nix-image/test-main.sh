@@ -59,7 +59,7 @@ grep -qx 'pushed=true' "$work/out" || fail "absent: output"
 # The negative control for the credential: it never reaches an argv.
 if grep -q 's3cret' "$work/log"; then fail "password on a command line"; fi
 
-# Default (no content tag): today's behaviour, the given tags only, no eval or inspect.
+# Default (no content tag): today's behavior, the given tags only, no eval or inspect.
 run_main foo-image 'sha-1, main' || fail "legacy: $(cat "$work/stdout")"
 if grep -qE '^eval|skopeo' "$work/log"; then fail "legacy: evaluated or inspected: $(log)"; fi
 grep -qx "build .#packages.x86_64-linux.foo-image -L" "$work/log" || fail "legacy: build: $(log)"

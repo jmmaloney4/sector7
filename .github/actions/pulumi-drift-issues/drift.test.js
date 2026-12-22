@@ -61,7 +61,7 @@ function fakeGithub({ defaultBranch = "main", compare = null, commits = null } =
         return { data: { name } };
       },
       createLabel: async ({ name }) => labels.add(name),
-      // Honours state/labels, sort (created|updated) and direction, like GitHub.
+      // Honors state/labels, sort (created|updated) and direction, like GitHub.
       listForRepo: async ({ state, labels: l, sort = "created", direction = "desc", per_page = 30 }) => ({
         data: issues
           .filter((i) => i.state === state && i.labels.includes(l))
@@ -188,7 +188,7 @@ test("record writes the result with the preview's changes", () => {
   assert.throws(() => drift.record({ DRIFT_MODE: "off" }), /code or live/);
 });
 
-test("drift opens one labelled issue; a repeat is quiet; clean closes it", async () => {
+test("drift opens one labeled issue; a repeat is quiet; clean closes it", async () => {
   const gh = fakeGithub();
   let s = await run(gh, [res({}), res({ project: "deploy/ok", status: "clean" })]);
   assert.deepEqual(s.opened, ["deploy/app (prod)"]);

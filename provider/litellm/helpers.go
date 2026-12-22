@@ -5,7 +5,7 @@ import "github.com/jmmaloney4/sector7/provider/internal/httpx"
 // httpxClient aliases the shared client so resource code reads cleanly.
 type httpxClient = httpx.Client
 
-// teamsFrom normalises /team/list, whose shape varies by LiteLLM version:
+// teamsFrom normalizes /team/list, whose shape varies by LiteLLM version:
 // a bare array, {teams: [...]}, or {data: [...]}. Entries that are not objects
 // are skipped, matching the TypeScript guard.
 func teamsFrom(raw any) []map[string]any {
@@ -29,7 +29,7 @@ func teamsFrom(raw any) []map[string]any {
 	return out
 }
 
-// orEmptySlice / orEmptyMap reproduce the `?? []` / `?? {}` normalisation the
+// orEmptySlice / orEmptyMap reproduce the `?? []` / `?? {}` normalization the
 // TS wrapper applied before handing inputs to the dynamic provider. Sending
 // JSON null where the old implementation sent [] or {} would be a wire-level
 // difference LiteLLM may treat as "leave unchanged".
@@ -47,7 +47,7 @@ func orEmptyMap(m map[string]string) map[string]string {
 	return m
 }
 
-// keyHashesFrom normalises /key/list, whose shape varies by LiteLLM version:
+// keyHashesFrom normalizes /key/list, whose shape varies by LiteLLM version:
 // a bare array, {keys: [...]}, or {data: [...]}. Each entry may be a plain
 // string hash or an object carrying `token` or `key_name`.
 func keyHashesFrom(raw any) []string {

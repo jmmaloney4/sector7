@@ -148,7 +148,7 @@ func TestRequireNonEmptyReportsFieldsAbsentFromInputs(t *testing.T) {
 	}
 }
 
-// Mixed run: the unknown is skipped while its genuinely-missing neighbour is
+// Mixed run: the unknown is skipped while its genuinely-missing neighbor is
 // still reported, so a fresh stack surfaces real misconfiguration instead of
 // being drowned in false "is required" noise from every not-yet-computed input.
 func TestRequireNonEmptyMixesUnknownAndMissing(t *testing.T) {

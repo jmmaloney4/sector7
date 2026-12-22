@@ -131,7 +131,7 @@ export function validateExtraEnvNameCollisions(
  * `serviceAccountKey` stays as the inline-key shorthand used by existing
  * consumers. `credentials` is the passthrough (existing-secret, managed-key,
  * ambient-iam, or inline-key). Setting both is refused so a OnePassword-
- * synced Secret cannot be silently ignored in favour of a copied key.
+ * synced Secret cannot be silently ignored in favor of a copied key.
  */
 export function resolveLiteLLMCloudSqlCredentials(
 	config: CloudSqlAuthProxy,

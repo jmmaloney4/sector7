@@ -386,7 +386,7 @@ func TestAdoptionRemovesNothing(t *testing.T) {
 }
 
 // Delete's 404 tolerance is what makes `pulumi destroy` idempotent for an item
-// that was already removed out of band. It hinges on recognising the error, so
+// that was already removed out of band. It hinges on recognizing the error, so
 // pin that a WRAPPED *httpx.Error still matches: httpx returns its errors
 // unwrapped today, and a bare type assertion would keep passing until someone
 // adds a single `fmt.Errorf("…: %w")` to that client — at which point destroy
@@ -402,7 +402,7 @@ func TestAsHTTPErrorSeesThroughWrapping(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var he *httpx.Error
 			if !asHTTPError(err, &he) || he.Status != http.StatusNotFound {
-				t.Fatalf("a 404 must be recognised through %s wrapping; got %v", name, he)
+				t.Fatalf("a 404 must be recognized through %s wrapping; got %v", name, he)
 			}
 		})
 	}
@@ -472,7 +472,7 @@ func TestCheckGuardsCollationUnsafeLabels(t *testing.T) {
 		t.Fatalf("mixed-case labels in a multi-field item must fail check; got %v", got)
 	}
 	if got := labelFailures("Alpha", "beta"); len(got) != 1 {
-		t.Fatalf("a capitalised label must fail check; got %v", got)
+		t.Fatalf("a capitalized label must fail check; got %v", got)
 	}
 	// Underscores and dots are where a case-folding approximation of
 	// localeCompare diverges, so they are outside the safe domain too.

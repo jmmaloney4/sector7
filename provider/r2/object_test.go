@@ -168,7 +168,7 @@ func TestObjectURLEscapesTheKey(t *testing.T) {
 		if got != want {
 			t.Fatalf("key %q:\n got %s\nwant %s", tc.key, got, want)
 		}
-		// The URL must survive parsing, and the path the signer canonicalises
+		// The URL must survive parsing, and the path the signer canonicalizes
 		// (EscapedPath) must equal the bytes we send. If those ever diverge R2
 		// answers 403 SignatureDoesNotMatch.
 		u, err := url.Parse(got)
@@ -179,7 +179,7 @@ func TestObjectURLEscapesTheKey(t *testing.T) {
 			t.Fatalf("key %q leaked into query=%q fragment=%q", tc.key, u.RawQuery, u.Fragment)
 		}
 		if u.EscapedPath() != "/bkt/"+tc.want {
-			t.Fatalf("key %q: signer would canonicalise %q, request sends %q",
+			t.Fatalf("key %q: signer would canonicalize %q, request sends %q",
 				tc.key, u.EscapedPath(), "/bkt/"+tc.want)
 		}
 	}

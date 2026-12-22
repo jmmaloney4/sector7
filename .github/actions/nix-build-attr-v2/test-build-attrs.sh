@@ -32,7 +32,7 @@ run() {
     FLAKE_ATTR="$1" bash "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
 }
 
-# One attribute: the single-job behaviour, with no summary table.
+# One attribute: the single-job behavior, with no summary table.
 run ".#checks.x.ok"
 [ "$rc" = 0 ] || fail "single ok rc=$rc"
 [ "$(cat "$work/out")" = "built=.#checks.x.ok" ] || fail "single built output"

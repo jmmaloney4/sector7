@@ -35,7 +35,7 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
 # order. The dropped twins' "<category>.<name>" go in `aliases`, which build-first and
 # solo patterns also match, so naming either twin keeps working. A runner hint on any
 # twin carries over; twins with different hints are an error naming both, since one
-# job cannot honour two. Images are exempt: each is its own push target.
+# job cannot honor two. Images are exempt: each is its own push target.
 | to_entries
 | (map(select(.value.is_image != true))
    | group_by(.value.store_path)

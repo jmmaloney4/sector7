@@ -6,7 +6,7 @@ import { parseDurationSeconds } from "./token.ts";
  * An Attic binary cache, administered through the sector7 resource plugin.
  *
  * Backed by `provider/attic/cache.go`. This was previously a Pulumi
- * *dynamic* provider wrapped in a `ComponentResource`, which serialised its
+ * *dynamic* provider wrapped in a `ComponentResource`, which serialized its
  * JavaScript closure into stack state and re-executed that stored copy on
  * refresh and delete (garden ADR 163).
  *

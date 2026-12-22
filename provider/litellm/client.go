@@ -1,6 +1,6 @@
 // Package litellm implements the sector7 provider's LiteLLM admin resources.
 //
-// Ported from packages/sector7/litellm/admin.ts. The behavioural contract is
+// Ported from packages/sector7/litellm/admin.ts. The behavioral contract is
 // the TypeScript test suite (packages/sector7/tests/litellm-admin.test.ts);
 // every case there has a counterpart here carrying the same subtest name, so
 // the two lists can be diffed mechanically during review.
@@ -20,7 +20,7 @@ import (
 // AdminTarget is the connection half of every LiteLLM resource's inputs.
 //
 // Property names and defaults are byte-compatible with the dynamic provider's
-// serialised state, so retyping a live resource via
+// serialized state, so retyping a live resource via
 // `aliases: [{ type: "pulumi-nodejs:dynamic:Resource" }]` diffs to nothing.
 // Do not "improve" these names in the retype release.
 type AdminTarget struct {
@@ -90,7 +90,7 @@ func connect(ctx context.Context, tr kube.Transport, t AdminTarget) (*httpx.Clie
 }
 
 // call issues an admin request, reproducing adminRequest's one non-obvious
-// behaviour: LiteLLM sometimes answers 200 with an `{"error": …}` body, which
+// behavior: LiteLLM sometimes answers 200 with an `{"error": …}` body, which
 // must be surfaced as a failure. Note it is deliberately NOT an httpx.Error —
 // it carries no status, so Read's isMissingKey check will not treat it as
 // "gone". That asymmetry is intentional and load-bearing; see readKey.

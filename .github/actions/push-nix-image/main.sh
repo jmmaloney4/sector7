@@ -15,7 +15,7 @@ set -euo pipefail
 # INPUT_FLAKE_ATTR   the image's flake attribute (default: .#packages.<system>.<package>)
 # INPUT_CONTENT_TAG  true: also tag `nix-<store hash of the image's out path>`, and when
 #                    that tag is already in the registry build and push nothing
-#                    (default: false, which is the behaviour from before the input)
+#                    (default: false, which is the behavior from before the input)
 #
 # Writes `pushed=true|false` to $GITHUB_OUTPUT, and one summary row per image.
 

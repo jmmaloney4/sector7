@@ -527,7 +527,7 @@ describe("LiteLLMProxy", () => {
 
 	// NOTE: LiteLLMTeam / LiteLLMApiKey are now Pulumi dynamic resources (they
 	// were `command:local:Command` shell-outs). Their create/diff/update/delete
-	// behaviour is covered by tests/litellm-admin.test.ts, which exercises the
+	// behavior is covered by tests/litellm-admin.test.ts, which exercises the
 	// providers directly. They are intentionally NOT constructed here: building a
 	// dynamic resource under the Pulumi mock runtime forces closure serialization,
 	// and vitest/vite rewrites the providers' `await import()` calls into a module

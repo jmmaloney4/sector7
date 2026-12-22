@@ -175,7 +175,7 @@ done
 awk '/^      drift_mode:/ {f=1; next} f && /^      [a-z_-]+:/ {exit} f' "$workflow" |
   grep -q "default: 'off'" || fail "drift_mode must default to off"
 
-# drift_issues runs on failure but never on cancellation (a cancelled run would
+# drift_issues runs on failure but never on cancellation (a canceled run would
 # otherwise file "preview failed" for every stack), and only its job may write issues.
 grep -q 'always() && inputs.drift_issues' "$workflow" &&
   fail "drift_issues steps must use !cancelled(), not always()"

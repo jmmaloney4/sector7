@@ -3,7 +3,7 @@
 // Ported from garden's deploy/services/matrix/{matrix-bot-account,matrix-room}.ts,
 // which were garden-LOCAL dynamic providers rather than sector7 ones. They are
 // folded into this provider deliberately: they carry exactly the same
-// serialised-closure fragility, and a second provider binary would duplicate the
+// serialized-closure fragility, and a second provider binary would duplicate the
 // packaging, discovery and release machinery for two resources.
 package matrix
 

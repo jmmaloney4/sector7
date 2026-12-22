@@ -278,7 +278,7 @@ async function reconcile({ github, context, core, dir }) {
   // label edit on an older closed issue bumps its updated_at and would put an
   // older sha first. Only one page (the 100 most recently created closed drift
   // issues, shared by all keys) is read: a key whose latest closed issue is
-  // older than that is treated as having none (the pre-#488 behaviour), and
+  // older than that is treated as having none (the pre-#488 behavior), and
   // core.notice names the key when the page was full so the gap is visible.
   let closedByKey = null;
   let closedPageFull = false;

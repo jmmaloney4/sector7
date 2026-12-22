@@ -100,7 +100,7 @@ func (ZoneCachePurge) Diff(_ context.Context, req infer.DiffRequest[ZoneCachePur
 	if olds.APIToken != news.APIToken {
 		diffs["apiToken"] = p.PropertyDiff{Kind: p.Update}
 	}
-	// nil and [] compare equal, matching the `?? []` normalisation.
+	// nil and [] compare equal, matching the `?? []` normalization.
 	if !diffutil.StringsEqual(olds.Files, news.Files) {
 		diffs["files"] = p.PropertyDiff{Kind: p.Update}
 	}

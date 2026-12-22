@@ -170,7 +170,7 @@ const omitCloudProviderOptions = (
  * A single object stored in a Cloudflare R2 bucket.
  *
  * Backed by the `sector7` resource plugin. This was previously a Pulumi
- * *dynamic* provider, which serialised its JavaScript closure into stack
+ * *dynamic* provider, which serialized its JavaScript closure into stack
  * state and re-executed that stored copy on refresh and delete (garden
  * ADR 163). The CRUD implementation — including AWS Sig V4 signing for the
  * S3-compatible API — now lives in `sector7/provider/r2/object.go`.
@@ -414,7 +414,7 @@ export interface PurgeZoneCacheArgs {
  * A Pulumi resource that purges the Cloudflare zone cache.
  *
  * Backed by the `sector7` resource plugin. This was previously a Pulumi
- * *dynamic* provider, which serialised its JavaScript closure into stack
+ * *dynamic* provider, which serialized its JavaScript closure into stack
  * state and re-executed that stored copy on refresh and delete (garden
  * ADR 163). The CRUD implementation now lives in
  * `sector7/provider/r2/zonecachepurge.go` — including a bugfix over the old

@@ -48,7 +48,7 @@ export interface D1QueryArgs {
  * a Pulumi secret so it does not sit in plaintext state.
  *
  * Backed by the `sector7` resource plugin. It used to be a Pulumi *dynamic*
- * provider, which serialised its JavaScript closure into stack state and
+ * provider, which serialized its JavaScript closure into stack state and
  * re-executed that stored copy on refresh and delete — the failure mode that
  * motivated the plugin (garden ADR 163). Two consequences of the move are
  * visible here: `provider`/`providers` are now meaningful options rather than

@@ -40,7 +40,7 @@ type RoomState struct {
 // NOTE: preset deliberately has NO schema default, even though createRoom
 // falls back to private_chat. The dynamic provider applied that fallback only
 // when building the request body — it never wrote it into inputs. Declaring
-// SetDefault here would materialise `preset: "private_chat"` at Check on live
+// SetDefault here would materialize `preset: "private_chat"` at Check on live
 // rooms whose state has no preset at all, and Diff would then see a change on
 // an immutable property and REPLACE four live rooms. The fallback stays in
 // Create, where it was.

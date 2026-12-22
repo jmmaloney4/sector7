@@ -31,7 +31,7 @@ type SPDYTransport struct {
 	//
 	// Guarded by mu: Pulumi serves gRPC requests concurrently, so two resources
 	// without a dependency between them reach restConfig at the same time on a
-	// shared SPDYTransport. An unsynchronised map would make Go's runtime abort
+	// shared SPDYTransport. An unsynchronized map would make Go's runtime abort
 	// the whole provider process with "concurrent map read and map write".
 	mu      sync.Mutex
 	configs map[string]*rest.Config

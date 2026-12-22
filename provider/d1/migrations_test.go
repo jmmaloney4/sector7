@@ -133,7 +133,7 @@ func TestPluginNativeStateStillDecodes(t *testing.T) {
 }
 
 // The `__provider` tag must stay REQUIRED, and this is a structural assertion
-// rather than a behavioural one for a specific reason.
+// rather than a behavioral one for a specific reason.
 //
 // infer runs migrations BEFORE the normal decode, and skips a migrator only
 // when decoding into its old shape FAILS. Tagging `__provider` as `optional`
@@ -161,7 +161,7 @@ func TestPluginNativeStateStillDecodes(t *testing.T) {
 // migration — it also turned a decode error into a silent empty hash.
 //
 // That divergence is still a poor thing to pin a test to. It is an accident of
-// the current field set rather than designed behaviour: it discriminates only
+// the current field set rather than designed behavior: it discriminates only
 // while some field is optional here and required on QueryState, it stops
 // discriminating the moment that ceases to hold, and asserting "Diff must error
 // on state with no sqlHash" enshrines an error path nobody chose as if it were

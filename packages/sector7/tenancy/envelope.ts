@@ -38,7 +38,7 @@ type ContainerField = "request" | "limit";
  * Quota keys that force every container to declare a resource, and which
  * declaration each one forces.
  *
- * This is the apiserver's quota pod evaluator's own list, not a judgement:
+ * This is the apiserver's quota pod evaluator's own list, not a judgment:
  * only `cpu`/`memory` in their bare, `requests.` and `limits.` forms carry the
  * declare-or-be-rejected rule (bare `cpu` is an alias for `requests.cpu`).
  * Other compute resources, `ephemeral-storage` included, are counted without

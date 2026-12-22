@@ -167,7 +167,7 @@ ______________________________________________________________________
 
 **Background:**
 Issue #58 reported a missing required `ttl` on `cloudflare.Record`. The current
-`worker-site.ts` already includes `ttl: 1`. This PR just formalises the closure.
+`worker-site.ts` already includes `ttl: 1`. This PR just formalizes the closure.
 
 **Steps for the analyst:**
 

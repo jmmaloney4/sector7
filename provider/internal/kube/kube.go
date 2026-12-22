@@ -5,7 +5,7 @@
 //
 // This replaces packages/sector7/k8s/port-forward.ts. That module carried a
 // long "SERIALIZATION CONTRACT" comment forbidding top-level imports of heavy
-// third-party packages, because Pulumi serialised the enclosing provider
+// third-party packages, because Pulumi serialized the enclosing provider
 // closure into stack state and re-evaluated it from the *consumer's* working
 // directory. None of that applies to a plugin: this binary has its own process
 // and its own dependency closure, so the contract — and the absolute-path
@@ -69,7 +69,7 @@ type Fake struct {
 	BaseURL string
 	HostVal string
 	// Connects counts calls, so tests can assert the per-operation forward
-	// behaviour (each CRUD method opens its own).
+	// behavior (each CRUD method opens its own).
 	Connects int
 	// LastTarget is the most recent Target received.
 	//

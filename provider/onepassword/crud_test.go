@@ -27,7 +27,7 @@ import (
 // Subtest names carry the exact `it(...)` strings from
 // tests/onepassword-item.test.ts, which the plugin retype deletes, so the two
 // lists can be diffed mechanically during review. That file was the ONLY place
-// these behaviours were exercised: the pre-existing Go tests cover pure
+// these behaviors were exercised: the pre-existing Go tests cover pure
 // functions (ContentHash, mergedBody, the collation guard) and never invoke
 // Create, Update, Delete or Diff.
 //

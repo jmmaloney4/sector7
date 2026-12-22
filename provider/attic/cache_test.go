@@ -143,7 +143,7 @@ func TestCreateFailsWhenPublicKeyIsAbsent(t *testing.T) {
 
 // Attic validates the Host header against allowed-hosts, so the in-cluster
 // Service FQDN must be sent even though the connection is to 127.0.0.1. Node's
-// fetch silently drops a Host override; Go's net/http honours req.Host.
+// fetch silently drops a Host override; Go's net/http honors req.Host.
 func TestSendsTheInClusterServiceFQDNAsHost(t *testing.T) {
 	h := newHarness(t, func(r rec) (int, any) {
 		if r.Method == "GET" {

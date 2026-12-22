@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start `attic watch-store` in the background so every store path realised
+# Start `attic watch-store` in the background so every store path realized
 # during this job is pushed to the Attic binary cache incrementally, as it
 # appears — not only by an end-of-job push step.
 #
@@ -11,7 +11,7 @@
 # safe client is not: see below.
 #
 # Two payoffs:
-#   1. Resilient seeding — a job cancelled mid-build (concurrency
+#   1. Resilient seeding — a job canceled mid-build (concurrency
 #      cancel-in-progress) still uploads everything it finished, instead of
 #      losing it all because the single end-of-job push never ran.
 #   2. The detect job builds nix-eval-jobs from source (its pinned closure is
@@ -48,7 +48,7 @@ fi
 echo "Using attic client: $attic"
 
 # Isolate the attic client state to a per-job config dir so the token is not
-# written into the runner's shared $HOME config (defence-in-depth; our runners
+# written into the runner's shared $HOME config (defense-in-depth; our runners
 # are ephemeral one-job pods, but this keeps state job-scoped regardless).
 XDG_CONFIG_HOME="$(mktemp -d -t attic-watch-XXXXXX)"
 export XDG_CONFIG_HOME

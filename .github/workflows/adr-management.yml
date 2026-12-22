@@ -102,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           # FM-2 fix: use --diff-filter=AM so renamed/modified ADR files are
-          # also recognised as "touched", not just newly-added ones.
+          # also recognized as "touched", not just newly-added ones.
           # This list is used ONLY by the conflict-check step below.
           # A failed diff fails the step, as it does in detect_new below.
           TOUCHED_ADRS=$(git diff --name-only --diff-filter=AM "origin/${BASE_REF}..HEAD" -- "$ADR_GLOB")

@@ -178,10 +178,10 @@ func TestPluginNativeStateStillDecodes(t *testing.T) {
 // would make itemStateV0 match plugin-native state too and route every read
 // through the migration — permanently, not just for legacy state.
 //
-// Structural rather than behavioural on purpose: the migration is an identity
+// Structural rather than behavioral on purpose: the migration is an identity
 // copy of the embedded ItemState, so the two tags are largely indistinguishable
 // from outside, and any signal that does exist would be an accident of the
-// current field set rather than designed behaviour.
+// current field set rather than designed behavior.
 func TestProviderTagIsRequiredSoTheMigrationOnlyMatchesLegacyState(t *testing.T) {
 	f, ok := reflect.TypeOf(itemStateV0{}).FieldByName("Provider")
 	if !ok {

@@ -227,7 +227,7 @@ export class Tenant extends pulumi.ComponentResource {
 			// not a shortcut: the deployer ClusterRole already covers that
 			// namespace, so the only thing an extra binding can do is widen access
 			// to some other Role — quietly, and outside the deployer role that the
-			// rest of the model reasons about. Reject it rather than materialise it.
+			// rest of the model reasons about. Reject it rather than materialize it.
 			if (owned.has(grant.namespace)) {
 				throw new Error(
 					`platformGrant targets "${grant.namespace}", which tenant "${args.id}" ` +

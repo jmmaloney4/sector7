@@ -99,6 +99,6 @@ For the hashes sector7 itself carries (`pnpmDepsHash`, the provider's
 
 ## Where's the dashboard?
 
-The **Renovate Dashboard 🤖** issue in each consumer repo (labelled
+The **Renovate Dashboard 🤖** issue in each consumer repo (labeled
 `chore/deps`). It lists every pending, rate-limited, awaiting-schedule, and open
 update, with checkboxes to force actions. Filter issues by the `renovate` label.
