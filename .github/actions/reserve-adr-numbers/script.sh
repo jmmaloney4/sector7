@@ -244,6 +244,8 @@ load_owner_pr_files() {
     fi
   elif [ "$changed" -gt "$count" ]; then
     pr_files_truncated[$owner]=1
+  elif [ "$count" -ge 3000 ]; then
+    pr_files_truncated[$owner]=1
   fi
   pr_files_loaded[$owner]=1
 }
