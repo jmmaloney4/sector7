@@ -96,9 +96,9 @@ on:
         default: false
         type: boolean
       max-parallel:
-        description: 'How many matrix build jobs run at once. Set it to the number of runners the caller scale set can give this workflow; a job beyond that just queues.'
+        description: 'How many matrix build jobs run at once. The default is the matrix limit, so runner capacity and its scheduler decide; set it lower only to hold this workflow back.'
         required: false
-        default: 2
+        default: 256
         type: number
     secrets:
       REGISTRY_PASSWORD:
