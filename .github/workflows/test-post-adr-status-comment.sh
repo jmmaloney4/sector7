@@ -21,6 +21,8 @@ grep -q 'post-adr-status-comment.sh' "$workflow_yml" ||
   fail "workflow must invoke post-adr-status-comment.sh"
 grep -q 'RELEASED_NUMBERS: \${{ steps.reserve.outputs.released_numbers }}' "$workflow_yml" ||
   fail "workflow must pass RELEASED_NUMBERS from reserve step"
+grep -q 'expected_head: \${{ inputs.expected_head || github.event.pull_request.head.sha }}' "$workflow_yml" ||
+  fail "workflow must pass expected_head from input or pull_request head"
 
 expect_contains() {
   local body="$1" needle="$2"

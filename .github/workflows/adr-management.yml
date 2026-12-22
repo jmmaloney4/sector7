@@ -46,6 +46,11 @@ on:
         required: false
         default: ''
         type: string
+      expected_head:
+        description: 'Full sha of the pull request head this run is for. In reservation mode the workflow defaults to github.event.pull_request.head.sha on pull_request and pull_request_target events. Non-PR workflow_callers must pass expected_head explicitly; do not guess from github.event.after.'
+        required: false
+        default: ''
+        type: string
       reservation_ref:
         description: 'Branch that holds ADR number reservations (e.g. adr-reservations). Empty (default): newly-added ADR files get placeholder stubs pushed to base_ref. When set, base_ref is never written: the numbers of the ADR files this PR adds are claimed in reservations.tsv on that branch (created as an orphan branch on the first claim), a number is taken when it is on base_ref or claimed by another open pull request, and the PR status comment names the holder when one is. commit_message and post-generate-command are not used.'
         required: false
@@ -174,7 +179,7 @@ jobs:
           pr_url: ${{ inputs.pr_url }}
           # The head this run is for. The action refuses a checkout that is
           # not the pull request's head, instead of reading it as superseded.
-          expected_head: ${{ github.event.pull_request.head.sha }}
+          expected_head: ${{ inputs.expected_head || github.event.pull_request.head.sha }}
       - name: Post ADR check status comment
         if: always()
         env:

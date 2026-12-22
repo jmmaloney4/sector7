@@ -207,6 +207,32 @@ reservation_tip() {
   esac
 }
 
+# Caches paths each open owner pull request adds (status added), one GitHub
+# lookup per owner per run.
+declare -A pr_added_paths_loaded=()
+declare -A pr_added_path=()
+
+owner_adds_path() {
+  local owner=$1 path=$2 key="${1}:${2}"
+  if [ -z "${pr_added_paths_loaded[$owner]:-}" ]; then
+    pr_added_paths_loaded[$owner]=1
+    local listing rc=0
+    listing=$(
+      gh api "repos/${GH_REPO}/pulls/${owner}/files" --paginate \
+        --jq '.[] | select(.status == "added") | .filename'
+    ) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      printf '%s\n' "$listing" >&2
+      die "could not list files for pull request #${owner}; nothing was written. Re-run the job"
+    fi
+    while IFS= read -r added_path || [ -n "$added_path" ]; do
+      [ -n "$added_path" ] || continue
+      pr_added_path["${owner}:${added_path}"]=1
+    done <<<"$listing"
+  fi
+  [ -n "${pr_added_path[$key]:-}" ]
+}
+
 # Sets tip, base_tree and registry_old from the reservation branch.
 load_registry() {
   tip=$(reservation_tip) ||
@@ -282,6 +308,10 @@ decide() {
         die "could not look up pull request #${owner}, which holds ADR ${number}; nothing was written. Re-run the job"
       if [ "$state" != "OPEN" ]; then
         released+=("${number} (#${owner} ${state})")
+        released_number_keys+=("$number")
+        drop=true
+      elif ! owner_adds_path "$owner" "${row_path_of[$number]}"; then
+        released+=("${number} (#${owner} no longer adds it)")
         released_number_keys+=("$number")
         drop=true
       fi

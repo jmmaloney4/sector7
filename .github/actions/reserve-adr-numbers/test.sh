@@ -42,6 +42,10 @@ grep -q '^        EXPECTED_HEAD: ${{ inputs.expected_head }}$' "$action_yml" ||
 # pin, together.
 workflow_yml="${ADR_WORKFLOW:-$actions_root/../../workflows/adr-management.yml}"
 [[ -f $workflow_yml ]] || fail "workflow not found: $workflow_yml"
+grep -q '^      expected_head:' "$workflow_yml" ||
+  fail "workflow must declare expected_head input"
+grep -q 'expected_head: \${{ inputs.expected_head || github.event.pull_request.head.sha }}' "$workflow_yml" ||
+  fail "workflow must pass expected_head from input or pull_request head"
 diff_lines=$(grep -c -E '^[[:space:]]*(TOUCHED_ADRS|NEW_ADRS)=\$\(git diff ' "$workflow_yml" || true)
 whole_lines=$(grep -c -E '^[[:space:]]*(TOUCHED_ADRS|NEW_ADRS)=\$\(git diff .*"\$ADR_GLOB"\)$' "$workflow_yml" || true)
 if [ "$diff_lines" -ne 2 ] || [ "$whole_lines" -ne 2 ]; then
@@ -66,10 +70,13 @@ empty_list="$workdir/empty.txt"
 : >"$empty_list"
 
 # The fake `gh` answers `gh pr view <n> --json state --jq .state` from a file
-# per pull request and refuses every other call. A missing file is a failed
-# lookup.
+# per pull request, lists added files for `gh api repos/.../pulls/<n>/files`,
+# and refuses every other call. A missing state file is a failed lookup.
 pr_states="$workdir/pr-states"
-mkdir -p "$pr_states"
+pr_files="$workdir/pr-files"
+pr_files_calls="$workdir/pr-files-calls"
+mkdir -p "$pr_states" "$pr_files"
+: >"$pr_files_calls"
 bin="$workdir/bin"
 mkdir -p "$bin"
 # Writes a bash script to stdout with an interpreter path that also works in a
@@ -83,11 +90,33 @@ set -euo pipefail
 if [[ $1 == pr && $2 == view && $4 == --json && $5 == state && $6 == --jq && $7 == .state ]]; then
   exec cat "$PR_STATES/$3"
 fi
+if [[ $1 == api && $2 =~ ^repos/[^/]+/[^/]+/pulls/([0-9]+)/files$ ]]; then
+  pr=${BASH_REMATCH[1]}
+  echo "$pr" >>"$PR_FILES_CALLS"
+  if [[ ${PR_FILES_FAIL:-} == "$pr" ]]; then
+    echo "fatal: simulated files API failure" >&2
+    exit 1
+  fi
+  json="$PR_FILES/$pr.json"
+  [[ -f $json ]] || exec printf '[]\n'
+  shift 2
+  jq_filter='.'
+  while (("$#")); do
+    case $1 in
+    --paginate) shift ;;
+    --jq) jq_filter=$2; shift 2 ;;
+    *) shift ;;
+    esac
+  done
+  exec jq -r "$jq_filter" "$json"
+fi
 echo "fake gh: unexpected call: $*" >&2
 exit 1
 FAKE
 chmod +x "$bin/gh"
 export PR_STATES="$pr_states"
+export PR_FILES="$pr_files"
+export PR_FILES_CALLS="$pr_files_calls"
 
 # A base branch that already holds two numbered ADRs.
 remote="$workdir/remote"
@@ -115,8 +144,25 @@ add_adr() {
   git -C "$workdir/$1" commit -q -m "add $2"
 }
 
+record_pr_added_files() {
+  local clone="$1" pr="$2" list path json
+  list=$(added_list "$clone")
+  json='[]'
+  while IFS= read -r path || [ -n "$path" ]; do
+    [ -n "$path" ] || continue
+    json=$(jq -c --arg f "$path" '. + [{filename: $f, status: "added"}]' <<<"$json")
+  done <"$list"
+  printf '%s\n' "$json" >"$pr_files/$pr.json"
+}
+
 publish() {
   git -C "$workdir/$1" push -q --force origin "HEAD:refs/pull/$2/head"
+  record_pr_added_files "$1" "$2"
+}
+
+pr_files_api_calls() {
+  [ -f "$pr_files_calls" ] || return 0
+  grep -cxF -- "$1" "$pr_files_calls" || true
 }
 
 LAST_RC=0
@@ -673,6 +719,63 @@ expect_output '- ADR `448` is already on `main` as `(omitted: not a path this ac
 expect_no_output 'reserved_numbers'
 expect_no_output 'caf'
 [ "$(reservation_tip)" = "$quoted_tip" ] || fail "a conflict must not write"
+
+# --- an open holder that still adds its file blocks another PR
+new_pr pr_blocker 7650
+add_adr pr_blocker 453-block.md
+publish pr_blocker 7650
+run_pr pr_blocker 7650
+expect_rc 0
+new_pr pr_blocked 7651
+add_adr pr_blocked 453-other.md
+publish pr_blocked 7651
+block_tip=$(reservation_tip)
+run_pr pr_blocked 7651
+expect_rc 1
+expect_output 'is reserved by #7650'
+[ "$(reservation_tip)" = "$block_tip" ] || fail "open owner that still adds must block"
+
+# --- an open holder that no longer adds its reserved file releases it
+new_pr pr_stale 7555
+add_adr pr_stale 435-stale.md
+publish pr_stale 7555
+run_pr pr_stale 7555
+expect_rc 0
+git -C "$workdir/pr_stale" rm -q "$ADR_DIR/435-stale.md"
+git -C "$workdir/pr_stale" commit -q -m 'drop ADR but leave PR open'
+publish pr_stale 7555
+new_pr pr_stale2 7556
+add_adr pr_stale2 435-takeover.md
+publish pr_stale2 7556
+files_fail_tip=$(reservation_tip)
+PR_FILES_FAIL=7555 run_pr pr_stale2 7556
+expect_rc 1
+expect_log 'could not list files for pull request #7555'
+[ "$(reservation_tip)" = "$files_fail_tip" ] || fail "a failed file listing must not write"
+unset PR_FILES_FAIL
+: >"$pr_files_calls"
+run_pr pr_stale2 7556
+expect_rc 0
+expect_output 'reserved_numbers=435'
+expect_output 'released_numbers=435'
+[ "$(pr_files_api_calls 7555)" = 1 ] ||
+  fail "open owner with one row should be queried once for added files"
+
+# --- two rows on one open owner: one files lookup for both rows
+new_pr pr_multi 7700
+add_adr pr_multi 450-a.md
+add_adr pr_multi 451-b.md
+publish pr_multi 7700
+run_pr pr_multi 7700
+expect_rc 0
+new_pr pr_next 7701
+add_adr pr_next 452-c.md
+publish pr_next 7701
+: >"$pr_files_calls"
+run_pr pr_next 7701
+expect_rc 0
+[ "$(pr_files_api_calls 7700)" = 1 ] ||
+  fail "an open owner holding two numbers should be queried once per run"
 
 # ── Refusals: nothing is written ─────────────────────────────────────────────
 
