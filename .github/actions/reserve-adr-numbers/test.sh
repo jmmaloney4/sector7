@@ -101,11 +101,14 @@ if [[ $1 == api && $2 =~ ^repos/[^/]+/[^/]+/pulls/([0-9]+)/files$ ]]; then
     echo "fatal: simulated files API failure" >&2
     exit 1
   fi
-  if [[ ${PR_FILES_EMPTY:-} == "$pr" ]]; then
-    exec printf '[]\n'
-  fi
   json="$PR_FILES/$pr.json"
-  [[ -f $json ]] || exec printf '[]\n'
+  if [[ ${PR_FILES_EMPTY:-} == "$pr" ]]; then
+    json_payload='[]'
+  elif [[ -f $json ]]; then
+    json_payload=
+  else
+    json_payload='[]'
+  fi
   shift 2
   jq_filter='.'
   while (("$#")); do
@@ -115,6 +118,9 @@ if [[ $1 == api && $2 =~ ^repos/[^/]+/[^/]+/pulls/([0-9]+)/files$ ]]; then
     *) shift ;;
     esac
   done
+  if [[ -n ${json_payload:-} ]]; then
+    exec jq -r "$jq_filter" <<<"$json_payload"
+  fi
   exec jq -r "$jq_filter" "$json"
 fi
 echo "fake gh: unexpected call: $*" >&2
