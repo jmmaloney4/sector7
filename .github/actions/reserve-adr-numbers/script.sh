@@ -232,13 +232,15 @@ load_owner_pr_files() {
     pr_file_status["${owner}:${filename}"]="$status"
   done <<<"$listing"
   pr_files_count[$owner]=$count
+  local changed
+  changed=$(gh pr view "$owner" --json changedFiles --jq .changedFiles) ||
+    die "could not read changedFiles for pull request #${owner}; nothing was written. Re-run the job"
   if [ "$count" -eq 0 ]; then
-    local changed
-    changed=$(gh pr view "$owner" --json changedFiles --jq .changedFiles) ||
-      die "could not read changedFiles for pull request #${owner}; nothing was written. Re-run the job"
     if [ "$changed" -gt 0 ]; then
       die "pull request #${owner} reports ${changed} changed files but the file listing was empty; nothing was written. Re-run the job"
     fi
+  elif [ "$changed" -gt "$count" ]; then
+    die "pull request #${owner} reports ${changed} changed files but only ${count} were listed; nothing was written. Re-run the job"
   fi
   pr_files_loaded[$owner]=1
 }
