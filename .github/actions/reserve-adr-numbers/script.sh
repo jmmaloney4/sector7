@@ -213,6 +213,7 @@ reservation_tip() {
 declare -A pr_files_loaded=()
 declare -A pr_file_status=()
 declare -A pr_files_count=()
+declare -A pr_files_truncated=()
 
 load_owner_pr_files() {
   local owner=$1
@@ -235,12 +236,14 @@ load_owner_pr_files() {
   local changed
   changed=$(gh pr view "$owner" --json changedFiles --jq .changedFiles) ||
     die "could not read changedFiles for pull request #${owner}; nothing was written. Re-run the job"
+  [[ $changed =~ ^[0-9]+$ ]] ||
+    die "pull request #${owner} reported changedFiles '${changed}', not a count; nothing was written. Re-run the job"
   if [ "$count" -eq 0 ]; then
     if [ "$changed" -gt 0 ]; then
       die "pull request #${owner} reports ${changed} changed files but the file listing was empty; nothing was written. Re-run the job"
     fi
   elif [ "$changed" -gt "$count" ]; then
-    die "pull request #${owner} reports ${changed} changed files but only ${count} were listed; nothing was written. Re-run the job"
+    pr_files_truncated[$owner]=1
   fi
   pr_files_loaded[$owner]=1
 }
@@ -249,7 +252,13 @@ owner_adds_path() {
   local owner=$1 path=$2 key="${1}:${2}" status
   load_owner_pr_files "$owner"
   status=${pr_file_status[$key]:-}
-  [ "$status" = "added" ]
+  if [ -n "${pr_files_truncated[$owner]:-}" ] && [ -z "$status" ]; then
+    die "pull request #${owner} file listing may be truncated and does not include ${path}; nothing was written. Re-run the job"
+  fi
+  case $status in
+  added | renamed | copied) return 0 ;;
+  esac
+  return 1
 }
 
 # Sets tip, base_tree and registry_old from the reservation branch.

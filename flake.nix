@@ -474,6 +474,7 @@
               pkgs.git
               pkgs.gnugrep
               pkgs.gnused
+              pkgs.jq
             ];
             ADR_RESERVE_ROOT = "${./.github/actions/reserve-adr-numbers}";
             ADR_WORKFLOW = "${./.github/workflows/adr-management.yml}";
