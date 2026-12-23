@@ -66,10 +66,10 @@ validation with `Invalid regExp for customManagers`.
 
 ## Why didn't CI catch my broken preset?
 
-sector7's GitHub CI does **not** run the Renovate config check — the only PR
-checks are housekeeping bots. A preset that breaks
-`renovate-config-validator --strict` can merge with a green PR. The check exists
-only as a Nix flake check; run it locally:
+The Renovate config check is the `renovate-config` flake check. CI runs the
+flake checks on the PR (`_dogfood-nix.yml`), so read the result there; do not
+run a full `nix flake check` locally or on itachi. To debug a failure, build
+that one derivation:
 
 ```bash
 nix build .#checks.<system>.renovate-config
