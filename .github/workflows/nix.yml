@@ -303,10 +303,14 @@ jobs:
     # Runs after build-first whatever its result: a failed shared dependency
     # must not hide the other checks' results. Skipped (no first-stage work) is
     # the common case; only a canceled run or a failed detect stops this.
+    # Do not test build-first's result for 'cancelled': a job that hits its
+    # timeout-minutes reports `cancelled` too (zeus run 51117683130), so a
+    # timed-out build-first would skip the whole build stage. A canceled run is
+    # already caught by !cancelled().
     needs: [detect, build-first]
     # A derivation's `meta.ci.runner` (matrix.runs_on) overrides the caller's runs-on.
     runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on) }}
-    if: ${{ !cancelled() && needs.detect.result == 'success' && needs.build-first.result != 'cancelled' && needs.detect.outputs.build_has_work == 'true' }}
+    if: ${{ !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.build_has_work == 'true' }}
     timeout-minutes: ${{ inputs.build-timeout-minutes }}
     strategy:
       fail-fast: false
