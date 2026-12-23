@@ -74,9 +74,9 @@ done
 mutating_hits="$(
   grep -nE '[[:space:]]pulumi[[:space:]]+(up|destroy|refresh)|pulumi[[:space:]]+stack[[:space:]]+init|repos/.*/deployments' \
     "$workflow" "${action_files[@]}" || {
-    rc=$?
-    [[ $rc -eq 1 ]] || fail "grep error rc=$rc"
-  }
+      rc=$?
+      [[ $rc -eq 1 ]] || fail "grep error rc=$rc"
+    }
 )"
 allowed_up_runs="$(printf '%s\n' "$mutating_hits" | grep -cE 'pulumi up -C' || true)"
 [[ $allowed_up_runs -eq 2 ]] || fail "expected exactly 2 pulumi up run lines, got $allowed_up_runs: $mutating_hits"
