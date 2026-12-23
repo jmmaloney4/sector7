@@ -698,6 +698,8 @@ Every job of a reusable workflow here has a `timeout-minutes`, set from a caller
 | `adr-management.yml` | `timeout-minutes` | 20 | `manage-adrs` |
 | `add-to-project.yml`, `claude.yml`, `claude-review.yml` | `timeout-minutes` | 60 | the one job |
 
+`stack-timeout-minutes` also bounds a caller's `pulumi up` (`preview_only: false`), and cancelling an apply mid-way leaves pending operations in the stack. The 60 min default is sized from preview-only runs (under 13 min); a caller whose applies can run longer must raise it explicitly when it bumps its pin.
+
 The `pulumi-setup-v2` action's gcloud probe (`nix develop .#ci-pulumi --command ...`) runs under `timeout -k 30 600`. A timeout takes the same branch as a devshell without gcloud: the job installs the Cloud SDK with `setup-gcloud` and goes on.
 
 ## Usage Notes
