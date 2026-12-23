@@ -19,6 +19,7 @@ for a in "$@"; do last=$a; done
 echo "$last" >>"$STUB_LOG"
 echo "TMPDIR=${TMPDIR:-} $*" >>"$STUB_LOG.args"
 if [[ $last == *hang* ]]; then sleep 5; fi
+if [[ $last == *oom* ]]; then kill -9 $$; fi
 [[ $last != *bad* ]]
 STUB
 } >"$work/bin/nix-fast-build"
@@ -72,6 +73,20 @@ grep -Fqx "::error title=.#checks.x.bad1::nix build failed for .#checks.x.bad1 (
 [ "$(grep -c '::error' "$work/stdout")" = 2 ] || fail "timeout batch: only the failures are annotated"
 # shellcheck disable=SC2016 # literal backticks: the summary's markdown
 grep -Fq '| `.#checks.x.hang` | ⏱️ timed out |' "$work/summary" || fail "summary does not mark the timeout"
+
+# A target SIGKILLed before its limit (an OOM kill: also exit 137) is an ordinary
+# failure, not a timeout.
+BUILD_ATTR_TIMEOUT=1h run ".#checks.x.a .#checks.x.oom"
+[ "$rc" = 1 ] || fail "oom batch rc=$rc"
+grep -Fqx "::error title=.#checks.x.oom::nix build failed for .#checks.x.oom (see its log group above)" "$work/stdout" ||
+  fail "a SIGKILL before the limit must not read as a timeout: $(cat "$work/stdout")"
+
+# A limit this script cannot read in seconds is refused, never replaced by a default.
+for bad in soon a1m 5d; do
+  BUILD_ATTR_TIMEOUT=$bad run ".#checks.x.a .#checks.x.b"
+  [ "$rc" = 1 ] || fail "BUILD_ATTR_TIMEOUT=$bad must fail (rc=$rc)"
+  [ ! -s "$work/log" ] || fail "BUILD_ATTR_TIMEOUT=$bad must fail before building"
+done
 
 # A lone attribute has no per-attribute limit (the job timeout bounds it), so a slow
 # solo or build-first target is not cut off: the same slow stub runs to success.

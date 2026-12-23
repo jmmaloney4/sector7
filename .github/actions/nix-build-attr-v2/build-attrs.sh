@@ -4,7 +4,7 @@
 #
 # env   : FLAKE_ATTR  one attribute, or several separated by whitespace (a batch entry
 #                     from batch-matrix.sh), e.g. ".#checks.x86_64-linux.foo"
-#         BUILD_ATTR_TIMEOUT  per-attribute time limit in a batch, a `timeout` duration
+#         BUILD_ATTR_TIMEOUT  per-attribute time limit in a batch, <integer>[s|m|h]
 #                     (default 90m). A batch builds in sequence, so without it one hung
 #                     target holds the rest of the batch until the job timeout. A target
 #                     over the limit is killed and counts as that target's failure; the
@@ -42,6 +42,16 @@ fi
 limit=()
 if [ "${#attrs[@]}" -gt 1 ]; then
   per_attr="${BUILD_ATTR_TIMEOUT:-90m}"
+  # The limit in seconds, to tell timeout's KILL (137, below) from an OOM kill.
+  if ! [[ $per_attr =~ ^([0-9]+)([smh]?)$ ]]; then
+    echo "build-attrs: BUILD_ATTR_TIMEOUT=$per_attr is not <integer>[s|m|h]" >&2
+    exit 1
+  fi
+  case "${BASH_REMATCH[2]}" in
+  m) per_attr_s=$((10#${BASH_REMATCH[1]} * 60)) ;;
+  h) per_attr_s=$((10#${BASH_REMATCH[1]} * 3600)) ;;
+  *) per_attr_s=$((10#${BASH_REMATCH[1]})) ;;
+  esac
   # --kill-after: nix-fast-build that ignores TERM must not outlive its limit.
   limit=(timeout --kill-after=2m "$per_attr")
 fi
@@ -64,8 +74,9 @@ for attr in "${attrs[@]}"; do
   if [ "$rc" -eq 0 ]; then
     built+=("$attr")
     rows+=("| \`$attr\` | ✅ | $((SECONDS - start)) s |")
-  elif [ "${#limit[@]}" -gt 0 ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; }; then
-    # 124: timeout sent TERM at the limit; 137: it had to KILL after --kill-after.
+  elif [ "${#limit[@]}" -gt 0 ] && { [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ $((SECONDS - start)) -ge "$per_attr_s" ]; }; }; then
+    # 124: timeout sent TERM at the limit. 137: it had to KILL after --kill-after,
+    # but a kernel OOM kill is 137 too, so that counts only once the limit has passed.
     failed+=("$attr")
     timed_out+=("$attr")
     rows+=("| \`$attr\` | ⏱️ timed out | $((SECONDS - start)) s |")
