@@ -104,6 +104,21 @@ on:
         required: false
         default: 256
         type: number
+      detect-timeout-minutes:
+        description: 'Job timeout for detect-pulumi-stacks, in minutes. GitHub''s default is 360. Successful runs take under 4 min.'
+        required: false
+        default: 20
+        type: number
+      stack-timeout-minutes:
+        description: 'Job timeout for each stack''s preview-and-deploy job, in minutes. GitHub''s default is 360: on 2026-12-23 twenty seven stack jobs held runners for up to 2h14m until cancelled (seven run 51284481367, seven#1633). Preview-only runs finish in under 13 min; the default is wider because a caller with preview_only false also runs `pulumi up` here, and cancelling an apply mid-way leaves pending operations in the stack.'
+        required: false
+        default: 60
+        type: number
+      drift-issues-timeout-minutes:
+        description: 'Job timeout for drift-issues, in minutes. It makes a few REST calls; successful runs take under 1 min.'
+        required: false
+        default: 20
+        type: number
     secrets:
       BINARY_CACHE_TOKEN:
         description: 'Optional Attic token used to push built store paths into the binary cache'
@@ -112,6 +127,7 @@ jobs:
   detect-pulumi-stacks:
     name: "🧩 detect pulumi stacks"
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.detect-timeout-minutes }}
     permissions:
       contents: read
       id-token: write
@@ -167,6 +183,7 @@ jobs:
     name: "🔍☁️ pulumi preview + deploy"
     needs: detect-pulumi-stacks
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.stack-timeout-minutes }}
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max-parallel }}
@@ -387,6 +404,7 @@ jobs:
     # reports), but not when the run was canceled.
     if: ${{ !cancelled() && inputs.drift_issues && needs.detect-pulumi-stacks.result == 'success' }}
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.drift-issues-timeout-minutes }}
     # Two runs (a push and a schedule) must not edit the same issues at once.
     concurrency:
       group: pulumi-drift-issues-${{ github.repository }}

@@ -682,6 +682,24 @@ rule.
 For internal/private repos where all contributors are trusted, the risk profile
 is the same as a standard `pull_request` workflow.
 
+## Job timeouts
+
+Every job of a reusable workflow here has a `timeout-minutes`, set from a caller-overridable input. GitHub's default is 360 minutes, and a hung job holds its runner (and the Kueue slot behind it) for all of it: on 2026-12-23 `push-image` jobs hung over two hours on nix's blocking garbage-collector lock, and 27 seven pulumi stack jobs held runners for up to 2 h 14 min (room-of-requirement/seven#1633). The defaults are hang backstops, about twice the p95 of recent successful runs, not performance budgets. A timed-out job is reported as `cancelled`.
+
+| Workflow | Input | Default | Covers |
+| --- | --- | --- | --- |
+| `push-nix-image.yml` | `timeout-minutes` | 45 | `push-image` |
+| `nix.yml` | `detect-timeout-minutes`, `build-timeout-minutes`, `gate-timeout-minutes` | 90, 240, 10 | detect, build-first/build, gate |
+| `nix.yml` | `publish-timeout-minutes` | 60 | each `publish-listed-images` job. `build-and-push-images` is a `uses:` job and takes no timeout; `push-nix-image.yml` bounds it, from the pin `nix.yml` carries |
+| `nix-warm.yml` | `timeout-minutes` | 240 | `warm` |
+| `pulumi.yml` | `detect-timeout-minutes`, `stack-timeout-minutes`, `drift-issues-timeout-minutes` | 20, 60, 20 | detect, each stack job, drift issues |
+| `pnpm.yml` | `check-timeout-minutes`, `publish-timeout-minutes` | 20, 60 | analyze and verify-lockfile; each publish job |
+| `rust.yml` | `timeout-minutes` | 60 | each of cargo check, test and clippy |
+| `adr-management.yml` | `timeout-minutes` | 20 | `manage-adrs` |
+| `add-to-project.yml`, `claude.yml`, `claude-review.yml` | `timeout-minutes` | 60 | the one job |
+
+The `pulumi-setup-v2` action's gcloud probe (`nix develop .#ci-pulumi --command ...`) runs under `timeout -k 30 600`. A timeout takes the same branch as a devshell without gcloud: the job installs the Cloud SDK with `setup-gcloud` and goes on.
+
 ## Usage Notes
 
 - All workflows are designed to be called from other repositories using the `uses:` syntax

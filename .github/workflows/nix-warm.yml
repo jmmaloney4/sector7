@@ -62,6 +62,11 @@ on:
         required: false
         default: false
         type: boolean
+      timeout-minutes:
+        description: 'Job timeout for the warm job, in minutes. It builds one shared target, so it takes nix.yml''s build-timeout-minutes default: GitHub''s default is 360 and the longest successful nix build seen was 220 min. A timeout posts an `error` status (the final status step runs on cancel), so PRs stop waiting on it.'
+        required: false
+        default: 240
+        type: number
     secrets:
       BINARY_CACHE_TOKEN:
         required: true
@@ -74,6 +79,7 @@ jobs:
   warm:
     name: '♨️ warm ${{ inputs.target }}'
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
