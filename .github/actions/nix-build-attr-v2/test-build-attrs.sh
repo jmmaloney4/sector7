@@ -9,7 +9,8 @@ fail() {
   exit 1
 }
 
-# The stub fails any attribute whose name contains "bad" and logs every call.
+# The stub fails any attribute whose name contains "bad", hangs on one containing
+# "hang", and logs every call.
 mkdir "$work/bin"
 {
   printf '#!%s\n' "$(command -v bash)"
@@ -17,6 +18,9 @@ mkdir "$work/bin"
 for a in "$@"; do last=$a; done
 echo "$last" >>"$STUB_LOG"
 echo "TMPDIR=${TMPDIR:-} $*" >>"$STUB_LOG.args"
+if [[ $last == *hang* ]]; then sleep 5; fi
+if [[ $last == *oom* ]]; then kill -9 $$; fi
+if [[ $last == *exit124* ]]; then exit 124; fi
 [[ $last != *bad* ]]
 STUB
 } >"$work/bin/nix-fast-build"
@@ -49,11 +53,58 @@ grep -Fqx "::error title=.#checks.x.bad1::nix build failed for .#checks.x.bad1 (
 grep -Fq "::error title=.#checks.x.bad2::" "$work/stdout" || fail "bad2 not annotated"
 [ "$(grep -c '::error' "$work/stdout")" = 2 ] || fail "only the failures are annotated"
 grep -Fq "### Batch: 2 built, 2 failed" "$work/summary" || fail "summary header"
+# Each failure is annotated when its target ends, before the next target starts, so
+# a job timeout mid-batch cannot drop the annotations of targets already failed.
+err_line=$(grep -n '::error title=.#checks.x.bad1::' "$work/stdout" | cut -d: -f1)
+next_line=$(grep -n 'Building via nix-fast-build: .#checks.x.b$' "$work/stdout" | cut -d: -f1)
+[ "$err_line" -lt "$next_line" ] || fail "bad1 annotated only after later targets ran"
 
 # A clean batch passes.
 run $'.#checks.x.a\n.#checks.x.b'
 [ "$rc" = 0 ] || fail "clean batch rc=$rc"
 [ "$(cat "$work/out")" = "built=.#checks.x.a .#checks.x.b" ] || fail "clean batch built"
+
+# A hung target in a batch is killed at BUILD_ATTR_TIMEOUT and fails by name, as a
+# timeout; the batch goes on to the targets after it.
+t0=$SECONDS
+BUILD_ATTR_TIMEOUT=1s run ".#checks.x.a .#checks.x.hang .#checks.x.b .#checks.x.bad1"
+[ $((SECONDS - t0)) -lt 4 ] || fail "hung target was not cut off at its limit"
+[ "$rc" = 1 ] || fail "batch with a timeout must fail (rc=$rc)"
+[ "$(wc -l <"$work/log" | tr -d ' ')" = 4 ] || fail "timeout: the batch did not go on past the hung target"
+[ "$(cat "$work/out")" = "built=.#checks.x.a .#checks.x.b" ] || fail "timeout built list: $(cat "$work/out")"
+grep -Fq "::error title=.#checks.x.hang::nix build timed out for .#checks.x.hang after 1s" "$work/stdout" ||
+  fail "hung target not annotated as a timeout: $(cat "$work/stdout")"
+grep -Fqx "::error title=.#checks.x.bad1::nix build failed for .#checks.x.bad1 (see its log group above)" "$work/stdout" ||
+  fail "an ordinary failure next to a timeout must keep its own message"
+[ "$(grep -c '::error' "$work/stdout")" = 2 ] || fail "timeout batch: only the failures are annotated"
+# shellcheck disable=SC2016 # literal backticks: the summary's markdown
+grep -Fq '| `.#checks.x.hang` | ⏱️ timed out |' "$work/summary" || fail "summary does not mark the timeout"
+
+# A target SIGKILLed before its limit (an OOM kill: also exit 137) is an ordinary
+# failure, not a timeout.
+BUILD_ATTR_TIMEOUT=1h run ".#checks.x.a .#checks.x.oom"
+[ "$rc" = 1 ] || fail "oom batch rc=$rc"
+grep -Fqx "::error title=.#checks.x.oom::nix build failed for .#checks.x.oom (see its log group above)" "$work/stdout" ||
+  fail "a SIGKILL before the limit must not read as a timeout: $(cat "$work/stdout")"
+
+# A target that exits 124 itself, before its limit, is not a timeout either.
+BUILD_ATTR_TIMEOUT=1h run ".#checks.x.a .#checks.x.exit124"
+[ "$rc" = 1 ] || fail "exit124 batch rc=$rc"
+grep -Fqx "::error title=.#checks.x.exit124::nix build failed for .#checks.x.exit124 (see its log group above)" "$work/stdout" ||
+  fail "a target's own exit 124 before the limit must not read as a timeout"
+
+# A limit this script cannot read in seconds is refused, never replaced by a default.
+for bad in soon a1m 5d 0 00s; do
+  BUILD_ATTR_TIMEOUT=$bad run ".#checks.x.a .#checks.x.b"
+  [ "$rc" = 1 ] || fail "BUILD_ATTR_TIMEOUT=$bad must fail (rc=$rc)"
+  [ ! -s "$work/log" ] || fail "BUILD_ATTR_TIMEOUT=$bad must fail before building"
+done
+
+# A lone attribute has no per-attribute limit (the job timeout bounds it), so a slow
+# solo or build-first target is not cut off: the same slow stub runs to success.
+BUILD_ATTR_TIMEOUT=1s run ".#checks.x.hang"
+[ "$rc" = 0 ] || fail "lone slow attr must not be timed out (rc=$rc)"
+[ "$(cat "$work/out")" = "built=.#checks.x.hang" ] || fail "lone slow attr built"
 
 # Nothing to build is an error, not a green no-op.
 run ""

@@ -4,8 +4,16 @@
 #
 # env   : FLAKE_ATTR  one attribute, or several separated by whitespace (a batch entry
 #                     from batch-matrix.sh), e.g. ".#checks.x86_64-linux.foo"
+#         BUILD_ATTR_TIMEOUT  per-attribute time limit in a batch, <integer>[s|m|h]
+#                     (default 90m). A batch builds in sequence, so without it one hung
+#                     target holds the rest of the batch until the job timeout. A target
+#                     over the limit is killed and counts as that target's failure; the
+#                     batch moves on. A lone attribute has no per-attribute limit: the
+#                     job's timeout-minutes bounds it, and solo/build-first jobs are
+#                     where the long builds go.
 # stdout: build logs; one `::error title=<attr>::` annotation per failed attribute, so
-#         a batch keeps per-check failure attribution in the PR's annotations
+#         a batch keeps per-check failure attribution in the PR's annotations; a
+#         timed-out attribute's annotation says it timed out and after how long
 # file  : $GITHUB_OUTPUT gains `built=<attrs that succeeded, space-separated>`, for the
 #         cache push (it runs even when some failed)
 # file  : $GITHUB_STEP_SUMMARY gains a result table when there is more than one attr
@@ -31,6 +39,29 @@ if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
   export TMPDIR="$CI_GCROOTS_JOB_DIR/tmp"
 fi
 
+limit=()
+if [ "${#attrs[@]}" -gt 1 ]; then
+  per_attr="${BUILD_ATTR_TIMEOUT:-90m}"
+  # The limit in seconds, to tell timeout's KILL (137, below) from an OOM kill.
+  if ! [[ $per_attr =~ ^([0-9]+)([smh]?)$ ]]; then
+    echo "build-attrs: BUILD_ATTR_TIMEOUT=$per_attr is not <integer>[s|m|h]" >&2
+    exit 1
+  fi
+  n=$((10#${BASH_REMATCH[1]}))
+  case "${BASH_REMATCH[2]}" in
+  m) per_attr_s=$((n * 60)) ;;
+  h) per_attr_s=$((n * 3600)) ;;
+  *) per_attr_s=$n ;;
+  esac
+  # timeout reads 0 as "no limit", which would drop the cap without a word.
+  if [ "$per_attr_s" -eq 0 ]; then
+    echo "build-attrs: BUILD_ATTR_TIMEOUT=$per_attr must be more than 0" >&2
+    exit 1
+  fi
+  # --kill-after: nix-fast-build that ignores TERM must not outlive its limit.
+  limit=(timeout --kill-after=2m "$per_attr")
+fi
+
 built=()
 failed=()
 rows=()
@@ -43,18 +74,28 @@ for attr in "${attrs[@]}"; do
   if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
     link_args=(--out-link "$CI_GCROOTS_JOB_DIR/result-$i")
   fi
-  if nix-fast-build --skip-cached --no-nom -j 1 "${link_args[@]}" --flake "$attr"; then
+  rc=0
+  "${limit[@]}" nix-fast-build --skip-cached --no-nom -j 1 "${link_args[@]}" --flake "$attr" || rc=$?
+  took=$((SECONDS - start))
+  echo "::endgroup::"
+  # Each failure is annotated as soon as its target ends, not after the loop: if
+  # the job timeout kills a batch mid-loop, the targets that already failed keep
+  # their by-name annotation.
+  if [ "$rc" -eq 0 ]; then
     built+=("$attr")
-    rows+=("| \`$attr\` | ✅ | $((SECONDS - start)) s |")
+    rows+=("| \`$attr\` | ✅ | $took s |")
+  elif [ "${#limit[@]}" -gt 0 ] && [ "$took" -ge "$per_attr_s" ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; }; then
+    # 124: timeout sent TERM at the limit. 137: it had to KILL after --kill-after.
+    # Either can also be the target's own status (timeout passes it through, and a
+    # kernel OOM kill is 137), so both count as a timeout only past the limit.
+    failed+=("$attr")
+    rows+=("| \`$attr\` | ⏱️ timed out | $took s |")
+    echo "::error title=${attr}::nix build timed out for ${attr} after ${per_attr} (BUILD_ATTR_TIMEOUT); the rest of the batch went on"
   else
     failed+=("$attr")
-    rows+=("| \`$attr\` | ❌ | $((SECONDS - start)) s |")
+    rows+=("| \`$attr\` | ❌ | $took s |")
+    echo "::error title=${attr}::nix build failed for ${attr} (see its log group above)"
   fi
-  echo "::endgroup::"
-done
-
-for attr in "${failed[@]}"; do
-  echo "::error title=${attr}::nix build failed for ${attr} (see its log group above)"
 done
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
