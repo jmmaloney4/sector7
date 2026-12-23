@@ -113,7 +113,7 @@
           # this tree is 83 MB / 6518 files (client-go + the Pulumi SDK), which
           # would roughly triple the repo. A stale hash reds this repo's CI,
           # never a consumer's.
-          vendorHash = "sha256-5ZHxO3GQs9/dhGfSVmhXzBjD1jOxrLRi4o1rCialUU0=";
+          vendorHash = "sha256-adPj7OzCL1KmLP5pfoGWhet7SLa5tCgzTC1Pm2BnbGA=";
           subPackages = ["cmd/pulumi-resource-sector7"];
           meta.mainProgram = "pulumi-resource-sector7";
           # provider/version/version.go defaults Version to "dev" precisely so
