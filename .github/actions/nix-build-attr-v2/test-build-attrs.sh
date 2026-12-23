@@ -20,6 +20,7 @@ echo "$last" >>"$STUB_LOG"
 echo "TMPDIR=${TMPDIR:-} $*" >>"$STUB_LOG.args"
 if [[ $last == *hang* ]]; then sleep 5; fi
 if [[ $last == *oom* ]]; then kill -9 $$; fi
+if [[ $last == *exit124* ]]; then exit 124; fi
 [[ $last != *bad* ]]
 STUB
 } >"$work/bin/nix-fast-build"
@@ -85,6 +86,12 @@ BUILD_ATTR_TIMEOUT=1h run ".#checks.x.a .#checks.x.oom"
 [ "$rc" = 1 ] || fail "oom batch rc=$rc"
 grep -Fqx "::error title=.#checks.x.oom::nix build failed for .#checks.x.oom (see its log group above)" "$work/stdout" ||
   fail "a SIGKILL before the limit must not read as a timeout: $(cat "$work/stdout")"
+
+# A target that exits 124 itself, before its limit, is not a timeout either.
+BUILD_ATTR_TIMEOUT=1h run ".#checks.x.a .#checks.x.exit124"
+[ "$rc" = 1 ] || fail "exit124 batch rc=$rc"
+grep -Fqx "::error title=.#checks.x.exit124::nix build failed for .#checks.x.exit124 (see its log group above)" "$work/stdout" ||
+  fail "a target's own exit 124 before the limit must not read as a timeout"
 
 # A limit this script cannot read in seconds is refused, never replaced by a default.
 for bad in soon a1m 5d 0 00s; do

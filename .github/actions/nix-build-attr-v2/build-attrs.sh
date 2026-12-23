@@ -84,9 +84,10 @@ for attr in "${attrs[@]}"; do
   if [ "$rc" -eq 0 ]; then
     built+=("$attr")
     rows+=("| \`$attr\` | ✅ | $took s |")
-  elif [ "${#limit[@]}" -gt 0 ] && { [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ "$took" -ge "$per_attr_s" ]; }; }; then
-    # 124: timeout sent TERM at the limit. 137: it had to KILL after --kill-after,
-    # but a kernel OOM kill is 137 too, so that counts only once the limit has passed.
+  elif [ "${#limit[@]}" -gt 0 ] && [ "$took" -ge "$per_attr_s" ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; }; then
+    # 124: timeout sent TERM at the limit. 137: it had to KILL after --kill-after.
+    # Either can also be the target's own status (timeout passes it through, and a
+    # kernel OOM kill is 137), so both count as a timeout only past the limit.
     failed+=("$attr")
     rows+=("| \`$attr\` | ⏱️ timed out | $took s |")
     echo "::error title=${attr}::nix build timed out for ${attr} after ${per_attr} (BUILD_ATTR_TIMEOUT); the rest of the batch went on"
