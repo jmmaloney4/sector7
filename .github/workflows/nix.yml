@@ -109,9 +109,9 @@ on:
         required: false
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Superseded runs are never cancelled: GitHub keeps the running job plus only
+  # Superseded runs are never canceled: GitHub keeps the running job plus only
   # the newest pending one, so pushes coalesce and each finished run covers
-  # everything pushed so far. (Jack, 2026-11-09: cancelling a running check
+  # everything pushed so far. (Jack, 2026-11-09: canceling a running check
   # when a new commit lands wasted more than it saved.)
   cancel-in-progress: false
 permissions:
@@ -285,7 +285,7 @@ jobs:
     name: "👷‍♂️ ${{ matrix.category }}.${{ matrix.system }}.${{ matrix.name }}"
     # Runs after build-first whatever its result: a failed shared dependency
     # must not hide the other checks' results. Skipped (no first-stage work) is
-    # the common case; only a cancelled run or a failed detect stops this.
+    # the common case; only a canceled run or a failed detect stops this.
     needs: [detect, build-first]
     # A derivation's `meta.ci.runner` (matrix.runs_on) overrides the caller's runs-on.
     runs-on: ${{ matrix.runs_on && fromJson(matrix.runs_on) || (startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on) }}
@@ -405,7 +405,7 @@ jobs:
     # One stable check name for branch protection. The matrix jobs above are named
     # per flake output, so requiring them one by one never covers a new check and
     # blocks forever on a removed one. Skipped is fine (no checks, no images);
-    # failed or cancelled is not, and a skipped `build` after a failed `detect`
+    # failed or canceled is not, and a skipped `build` after a failed `detect`
     # still fails here because `detect` is in `needs`. It also fails when detect
     # deferred targets over GitHub's matrix limit: those were never built.
     name: '✅ nix gate'

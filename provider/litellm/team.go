@@ -28,7 +28,7 @@ type TeamRecord struct {
 //
 // Note DesiredTeamID's wire name is `desiredTeamId`, not `teamId`. The TS
 // wrapper `teamProviderInputs` already performs that rename from the public
-// LiteLLMTeamArgs.teamId, so this both matches the serialised state and avoids
+// LiteLLMTeamArgs.teamId, so this both matches the serialized state and avoids
 // colliding with the `teamId` *output* below.
 type TeamArgs struct {
 	AdminTarget
@@ -176,7 +176,7 @@ func buildTeamBody(a TeamArgs, teamIDOverride string) map[string]any {
 // {"account_id": 123456789012345678} would be rewritten corrupted.
 //
 // Three answers exist and only two are usable. "metadata": {...} is the map,
-// and "metadata": null is an empty map (LiteLLM serialises a team with no
+// and "metadata": null is an empty map (LiteLLM serializes a team with no
 // metadata as null). A response with NO metadata key is unknown, not empty,
 // and is an error: nothing in it says whether other owners wrote anything, so
 // treating it as empty is the blind write this function exists to prevent.
@@ -200,7 +200,7 @@ func readTeamMetadata(ctx context.Context, c *httpxClient, teamID string) (map[s
 		return nil, fmt.Errorf("sector7: LiteLLM /team/info for %q returned an unparseable body: %w", teamID, err)
 	}
 	// LiteLLM wraps the team as {team_info: {...}}; tolerate a bare team object
-	// (recognised by its team_id) as other versions return.
+	// (recognized by its team_id) as other versions return.
 	obj := info
 	if inner, ok := info["team_info"].(map[string]any); ok {
 		obj = inner

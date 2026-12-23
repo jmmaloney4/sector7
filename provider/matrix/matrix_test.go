@@ -403,7 +403,7 @@ func TestRoomDiff(t *testing.T) {
 }
 
 // Regression guard for a trap that would have REPLACED all four live rooms:
-// declaring a schema default of "private_chat" for preset would materialise it
+// declaring a schema default of "private_chat" for preset would materialize it
 // into inputs at Check, while live state — written by the dynamic provider,
 // which applied the fallback only when building the request body — has no
 // preset at all. Diff would then see a change on an immutable property.
@@ -855,7 +855,7 @@ func TestIsUserInUseSeesThroughWrapping(t *testing.T) {
 		"wrapped":   fmt.Errorf("registering: %w", base),
 	} {
 		if !isUserInUse(err) {
-			t.Fatalf("M_USER_IN_USE must be recognised through %s wrapping", name)
+			t.Fatalf("M_USER_IN_USE must be recognized through %s wrapping", name)
 		}
 	}
 	if isUserInUse(&httpx.Error{Status: 403, Body: `{"errcode":"M_FORBIDDEN"}`}) {

@@ -32,7 +32,7 @@ if out="$(inc <<<"[$(jq -c 'del(.store_path)' <<<"$base")]" 2>&1)"; then fail "m
 case $out in *"packages.a: missing store_path"*) ;; *) fail "missing store_path error lacks attr: $out" ;; esac
 
 # Skipped and cached entries are still dropped.
-[ "$(inc <<<"[$(jq -c '. + {ci_skip:true, runner:"heavy"}' <<<"$base")]")" = '[]' ] || fail "skip not honoured"
+[ "$(inc <<<"[$(jq -c '. + {ci_skip:true, runner:"heavy"}' <<<"$base")]")" = '[]' ] || fail "skip not honored"
 
 # Invalid hints fail loudly and name the attr, even for a cached entry.
 for bad in '""' '[]' '[""]' '[1]' '["a",null]' '{"cpu":2}' '3' 'true'; do

@@ -64,7 +64,7 @@ jobs:
 - **Per-derivation runner (`meta.ci.runner`)**: A derivation can pick the runner class its `build` / `build-first` job runs on, next to `meta.ci.skip`: set `meta.ci.runner` to a label string (`"heavy"`, becomes `["heavy"]`) or a list of labels (`["self-hosted" "heavy"]`, used verbatim). Without it the job uses `runs-on`. Nothing is guessed: a string does not gain `self-hosted`, so write the full list for ARC runners. It is a label only, not a CPU/memory request; each runner class's resources are set by its scale set. An empty value, a non-string label or any other type fails `detect`, naming the attribute, rather than falling back to `runs-on`. Because the hint comes from the flake under test, a PR can route its own build jobs to any runner class the caller's fleet offers; only use it where those classes are equally trusted. `max-parallel` stays one cap across all classes, and `detect`, the gate and image jobs stay on `runs-on`.
 - **Gate**: A final job named `✅ nix gate` always runs and fails unless every other job succeeded or was skipped. Require that one check (shown as `<caller job id> / ✅ nix gate`, for example `nix / ✅ nix gate`) in branch protection rather than the per-output matrix jobs, whose names change with the flake. It runs on the same `runs-on` as the other jobs. See [Required check for Renovate and automerge](#required-check-for-renovate-and-automerge) for what a green gate does and does not cover.
 - **Matrix limit**: GitHub refuses a matrix over 256 jobs, so each matrix keeps at most 256 targets (build-first in the caller's order, then checks before packages, then by name). If any target is left out, the gate fails and names them. What was built reaches the binary cache, so use **Re-run all jobs** or push to continue. **Re-run failed jobs** only repeats the gate.
-- **Concurrency**: One group per PR or ref, and a running job is never cancelled (`cancel-in-progress: false`, Jack 2026-11-09): GitHub keeps the running job plus only the newest pending run, so pushes coalesce and each finished run covers everything pushed so far.
+- **Concurrency**: One group per PR or ref, and a running job is never canceled (`cancel-in-progress: false`, Jack 2026-11-09): GitHub keeps the running job plus only the newest pending run, so pushes coalesce and each finished run covers everything pushed so far.
 
 ### ♨️ `nix-warm.yml`
 
@@ -313,7 +313,7 @@ jobs:
 
 `drift_issues: true` also files drift as GitHub issues. The caller must grant `issues: write`.
 
-- Each drifted `(project, stack)` gets one issue, labelled `pulumi-drift`. The label is created if it is missing.
+- Each drifted `(project, stack)` gets one issue, labeled `pulumi-drift`. The label is created if it is missing.
 - A drifted stack is `drift`, `unknown` or `preview-failed`.
 - The issue body shows each mode's latest status and the resources that would change. Its state is kept in a marker comment.
 - While drift persists, each run updates the body. A comment is posted only when a mode's status changes.

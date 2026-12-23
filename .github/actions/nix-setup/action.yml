@@ -153,7 +153,7 @@ runs:
     # concurrent upload of a NAR in full. On such a host the daemon's
     # post-build-hook spools every path it builds and one pusher uploads it
     # (room-of-requirement/seven ADR 059 Amendments 3 and 5), which also covers
-    # both payoffs above: it survives a cancelled job, and it pushes the detect
+    # both payoffs above: it survives a canceled job, and it pushes the detect
     # job's closure. push-attic-cache still pushes the job's own outputs.
     - if: ${{ steps.host-daemon.outputs.present != 'true' && (inputs.cache-push-backend == 'attic' || inputs.cache-push-backend == 'both' || inputs.cache-push-backend == '') && inputs.attic-endpoint != '' && inputs.attic-cache-name != '' && inputs.attic-token != '' }}
       shell: bash

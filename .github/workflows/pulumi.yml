@@ -88,7 +88,7 @@ on:
         type: string
       drift_issues:
         description: >-
-          File drift as GitHub issues (needs drift_mode code or live, and `issues: write` granted by the caller). One issue per drifted (project, stack), labelled `pulumi-drift`; updated while drift persists (a comment only when a mode's status changes) and closed when every mode that reported a problem is clean again. Only default-branch runs count. Results carry the workflow commit SHA; an older run that finishes after a newer one cannot close or overwrite the issue (see drift.js).
+          File drift as GitHub issues (needs drift_mode code or live, and `issues: write` granted by the caller). One issue per drifted (project, stack), labeled `pulumi-drift`; updated while drift persists (a comment only when a mode's status changes) and closed when every mode that reported a problem is clean again. Only default-branch runs count. Results carry the workflow commit SHA; an older run that finishes after a newer one cannot close or overwrite the issue (see drift.js).
         required: false
         default: false
         type: boolean
@@ -320,7 +320,7 @@ jobs:
         id: up_prod
         run: nix develop .#ci-pulumi --command pulumi up -C ${{ matrix.project }} --stack ${{ matrix.stack }} --yes --non-interactive
         shell: bash
-      # !cancelled(), not always(): a cancelled run (superseded or stopped by
+      # !cancelled(), not always(): a canceled run (superseded or stopped by
       # hand) has no result to report, and must not file "preview failed".
       - name: record drift result
         if: ${{ !cancelled() && inputs.drift_issues }}
@@ -377,7 +377,7 @@ jobs:
     name: "📋 drift issues"
     needs: [detect-pulumi-stacks, pulumi-preview-and-deploy]
     # Runs whether stacks passed or failed (a failed job is exactly what it
-    # reports), but not when the run was cancelled.
+    # reports), but not when the run was canceled.
     if: ${{ !cancelled() && inputs.drift_issues && needs.detect-pulumi-stacks.result == 'success' }}
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
     # Two runs (a push and a schedule) must not edit the same issues at once.

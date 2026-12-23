@@ -111,7 +111,7 @@ export function namespaceEndpoints(namespace: string): Record<string, unknown> {
  * siblings by name, and — belt and braces — anything carrying the tenant label.
  *
  * The by-name selectors are what actually carry the rule: they use
- * `io.kubernetes.pod.namespace`, whose behaviour in a namespaced
+ * `io.kubernetes.pod.namespace`, whose behavior in a namespaced
  * CiliumNetworkPolicy is unambiguous. The label selector is kept because it is
  * the form ADR 174 §NetworkPolicy layer 2 specifies and it keeps working for a
  * namespace the registry has not caught up with; see

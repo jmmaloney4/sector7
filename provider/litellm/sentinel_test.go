@@ -8,7 +8,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/property"
 )
 
-// The dynamic provider normalised unset optionals to sentinel empty values —
+// The dynamic provider normalized unset optionals to sentinel empty values —
 // `teamProviderInputs` did `maxBudget: args.maxBudget ?? ""`. Live
 // litellm/prod state therefore carries `maxBudget: ""` on all eight resources,
 // because none of them sets a budget.

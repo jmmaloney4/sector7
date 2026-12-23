@@ -26,7 +26,7 @@ import (
 // ones are not**. Go's encoding/json already sorts map keys, so the recursive
 // key-sorting half of `stableValue` comes for free.
 //
-// Matching the old behaviour precisely matters more than being "more correct"
+// Matching the old behavior precisely matters more than being "more correct"
 // here: any comparison that is stricter than the TypeScript version turns a
 // no-op into a diff during the alias migration, and any that is looser hides a
 // real change.
@@ -48,11 +48,11 @@ func StableJSON(v any) string {
 }
 
 // StringsEqual reports whether two string slices are equal ignoring order.
-// nil and empty are equivalent, matching the TS `?? []` normalisation.
+// nil and empty are equivalent, matching the TS `?? []` normalization.
 func StringsEqual(a, b []string) bool { return StableJSON(a) == StableJSON(b) }
 
 // StringMapEqual reports whether two string maps are equal. nil and empty are
-// equivalent, matching the TS `?? {}` normalisation.
+// equivalent, matching the TS `?? {}` normalization.
 func StringMapEqual(a, b map[string]string) bool {
 	if len(a) == 0 && len(b) == 0 {
 		return true

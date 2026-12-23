@@ -133,7 +133,7 @@ func TestPluginNativeStateStillDecodes(t *testing.T) {
 // state too and route every read through the migration — permanently, not
 // just for legacy state.
 //
-// Structural rather than behavioural on purpose: the migration is an
+// Structural rather than behavioral on purpose: the migration is an
 // identity copy of the embedded ObjectState, so the two tags are largely
 // indistinguishable from outside (verified below by reproducing that: this
 // guard is what actually catches the regression, not the Diff tests above).

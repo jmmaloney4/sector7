@@ -9,7 +9,7 @@ name: '♨️ nix warm'
 # same out path while the base is still warming fails fast and names this run.
 #
 # Call it from a push-to-main workflow with its own concurrency group that does NOT cancel
-# in progress: a cancelled warm leaves a pending status, and PRs then fail fast until the
+# in progress: a canceled warm leaves a pending status, and PRs then fail fast until the
 # next push to main warms it.
 on:
   workflow_call:

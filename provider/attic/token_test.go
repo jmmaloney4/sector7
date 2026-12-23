@@ -22,10 +22,10 @@ func decodeSegment(t *testing.T, seg string) map[string]any {
 	return out
 }
 
-// THE load-bearing property. Attic deserialises each permission value as an
+// THE load-bearing property. Attic deserializes each permission value as an
 // integer, not a boolean — atticadm emits {"r":1,"cc":1,…}. Emitting `true`
 // makes Attic reject the WHOLE token with 401 because the permission claim
-// fails to deserialise, silently breaking every minted token.
+// fails to deserialize, silently breaking every minted token.
 //
 // This is asserted on the raw JSON text, not the decoded value, because
 // encoding/json unmarshals both `1` and `true` into distinguishable Go types
@@ -140,7 +140,7 @@ func TestMintIsDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Go map iteration order is randomised per run, so without the explicit
+	// Go map iteration order is randomized per run, so without the explicit
 	// sort this would flake — and a non-deterministic token would churn on
 	// every apply.
 	for range 20 {

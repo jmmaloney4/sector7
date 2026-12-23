@@ -7,7 +7,7 @@
 //  1. Those wrappers spliced the raw response body into the error message.
 //     For LiteLLM's /key/* endpoints the body can echo the key. Only the
 //     1Password client got this right (packages/sector7/onepassword/item.ts
-//     `connectRequest`), and its behaviour is adopted here for everything:
+//     `connectRequest`), and its behavior is adopted here for everything:
 //     errors render method/path/status only, bodies go to debug logging.
 //
 //  2. They had neither timeouts nor retries, so a hung port-forward hung
@@ -53,7 +53,7 @@ type Client struct {
 	// check requires the in-cluster Service FQDN even though the connection is
 	// to 127.0.0.1 through a port-forward. Node's fetch (undici) treats Host as
 	// a forbidden header and silently drops it, which is why the TypeScript
-	// implementation had to drop to node:http; Go's net/http honours req.Host,
+	// implementation had to drop to node:http; Go's net/http honors req.Host,
 	// so that whole workaround disappears.
 	Host string
 	// HTTP is the underlying client. Callers should give each port-forwarded

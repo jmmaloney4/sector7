@@ -233,7 +233,7 @@ func (c Cache) connect(ctx context.Context, a CacheArgs, flags CachePermissionFl
 		// the in-cluster Service FQDN must be sent even though the connection is
 		// to 127.0.0.1. Node's fetch treats Host as forbidden and silently drops
 		// it, which is why the TypeScript had to drop to node:http; Go's
-		// net/http honours req.Host, so that workaround disappears.
+		// net/http honors req.Host, so that workaround disappears.
 		Host:       conn.Host,
 		HTTP:       &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 30 * time.Second},
 		MaxRetries: 3,
@@ -298,7 +298,7 @@ func (c Cache) Create(ctx context.Context, req infer.CreateRequest[CacheArgs]) (
 		// and therefore every client's trusted-public-keys.
 		//
 		// First verify the immutable store_dir matches. buildPatchBody omits
-		// store_dir (a change is modelled as a replacement), so adopting a
+		// store_dir (a change is modeled as a replacement), so adopting a
 		// same-named cache pointing at a different store dir would silently
 		// record the desired storeDir in state while the remote kept its own.
 		//
@@ -333,7 +333,7 @@ func (c Cache) Create(ctx context.Context, req infer.CreateRequest[CacheArgs]) (
 	return out, nil
 }
 
-// isCacheAlreadyExists recognises Attic's create-collision response: a 400
+// isCacheAlreadyExists recognizes Attic's create-collision response: a 400
 // whose body names CacheAlreadyExists.
 func isCacheAlreadyExists(err error) bool {
 	var e *httpx.Error

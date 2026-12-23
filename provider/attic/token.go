@@ -32,10 +32,10 @@ type CachePermissionFlags struct {
 // permissionClaim renders flags into Attic's short-key form, emitting only the
 // granted flags (absent means deny) with the INTEGER value 1.
 //
-// Attic deserialises each permission value as an integer, not a JSON boolean —
+// Attic deserializes each permission value as an integer, not a JSON boolean —
 // `atticadm make-token --dump-claims` emits {"r":1,"cc":1,…}. Emitting `true`
 // instead makes Attic reject the whole token with 401, because the permission
-// claim fails to deserialise, which silently breaks every minted token. The
+// claim fails to deserialize, which silently breaks every minted token. The
 // key order below matches atticadm's.
 func (f CachePermissionFlags) permissionClaim() []kv {
 	var out []kv
@@ -80,7 +80,7 @@ type MintArgs struct {
 //
 // On byte-identity with the TypeScript implementation: it is deliberately not
 // attempted, because it is not achievable and not required. JS preserves object
-// insertion order while Go sorts map keys, so a multi-cache token would serialise
+// insertion order while Go sorts map keys, so a multi-cache token would serialize
 // differently — but a JWT only has to *verify*, and we sign whatever bytes we
 // emit. This implementation emits deterministically (caches sorted by pattern,
 // permission flags in atticadm's order), which is strictly better than the

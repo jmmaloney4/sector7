@@ -20,7 +20,7 @@ touch "$tree/skip/Pulumi.prod.yaml"
 run() { (cd "$tree" && env "$@" bash "$main" 2>/dev/null); }
 pairs() { tr -d ' \n' | tr '{' '\n' | grep -o '"project":"[^"]*","stack":"[^"]*"' | sort | tr '\n' ' '; }
 
-# No filter: every stack, unchanged behaviour for existing callers.
+# No filter: every stack, unchanged behavior for existing callers.
 all="$(run STACKS= | pairs)"
 [ "$(wc -w <<<"$all")" -eq 5 ] || fail "no filter should list 5 stacks, got: $all"
 

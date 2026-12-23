@@ -88,7 +88,7 @@ export interface OnePasswordItemArgs {
  * managed — anything else on the item is left alone.
  *
  * Backed by the `sector7` resource plugin. This was previously a Pulumi
- * *dynamic* provider, which serialised its JavaScript closure into stack state
+ * *dynamic* provider, which serialized its JavaScript closure into stack state
  * and re-executed that stored copy on refresh and delete (garden ADR 163). The
  * CRUD implementation now lives in `provider/onepassword/item.go` — which is
  * also why `provider`/`providers` are ordinary supported options here rather

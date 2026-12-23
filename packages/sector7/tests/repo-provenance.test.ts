@@ -20,7 +20,7 @@ import {
 // else — `git init` fails there with ENOENT. Skip rather than fail the flake
 // check, and rather than mock git to make the check pass on a fiction. The
 // degradation test below deliberately does NOT skip: it is the one case that
-// is still meaningful without git, and it is the behaviour a missing git
+// is still meaningful without git, and it is the behavior a missing git
 // actually exercises. Tracked in jmmaloney4/sector7#386.
 const hasGit = (() => {
 	try {

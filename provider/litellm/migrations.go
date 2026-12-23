@@ -8,7 +8,7 @@ import (
 
 // State migrations off the dynamic provider's sentinel encoding.
 //
-// The dynamic provider normalised unset optionals to empty sentinels so its
+// The dynamic provider normalized unset optionals to empty sentinels so its
 // JavaScript callbacks never had to reason about `undefined`:
 //
 //	maxBudget: pulumi.output(args.maxBudget)
@@ -49,7 +49,7 @@ import (
 // emitting "" — inputs come from the running program, so no state migration can
 // reach them. Both halves are required.
 
-// teamStateV0Sentinel is TeamState as the dynamic provider serialised it, with
+// teamStateV0Sentinel is TeamState as the dynamic provider serialized it, with
 // no budget set (maxBudget == "").
 type teamStateV0Sentinel struct {
 	AdminTarget
@@ -107,7 +107,7 @@ func (TeamRecord) StateMigrations(context.Context) []infer.StateMigrationFunc[Te
 	}
 }
 
-// keyStateV0Sentinel is KeyState as the dynamic provider serialised it, with no
+// keyStateV0Sentinel is KeyState as the dynamic provider serialized it, with no
 // budget set (maxBudget == "").
 type keyStateV0Sentinel struct {
 	AdminTarget
@@ -174,7 +174,7 @@ func (KeyRecord) StateMigrations(context.Context) []infer.StateMigrationFunc[Key
 	}
 }
 
-// teamStateV0Numeric is TeamState as the dynamic provider serialised it, with a
+// teamStateV0Numeric is TeamState as the dynamic provider serialized it, with a
 // budget actually set. Identical to the sentinel shape except MaxBudget is a
 // number, so exactly one of the two decodes any given old state.
 type teamStateV0Numeric struct {

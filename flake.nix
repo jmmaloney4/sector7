@@ -192,7 +192,7 @@
             runHook preBuild
             # treefmt has no Go formatter wired up, so gofmt drift reaches main
             # unchallenged — it already has once.
-            # vendor/ is materialised by buildGoModule and is not ours.
+            # vendor/ is materialized by buildGoModule and is not ours.
             unformatted=$(gofmt -l . | grep -v '^vendor/' || true)
             if [ -n "$unformatted" ]; then
               echo "gofmt would rewrite:" >&2

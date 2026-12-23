@@ -1,7 +1,7 @@
 // Package provider assembles the sector7 Pulumi resource provider.
 //
 // This replaces sector7's Pulumi *dynamic* providers. A dynamic provider
-// serialises its JavaScript closure into stack state under `__provider`, and
+// serializes its JavaScript closure into stack state under `__provider`, and
 // the engine re-executes that stored code on `refresh` and `delete`. Because
 // sector7's port-forward transport had to pre-resolve an absolute path to
 // @kubernetes/client-node to stay loadable under pnpm strict isolation, that
@@ -101,7 +101,7 @@ func resources(tr kube.Transport) []infer.InferredResource {
 		infer.Resource(r2.Object{}),
 		// Matrix resources were garden-LOCAL dynamic providers, not
 		// sector7 ones. They live here because they carry the identical
-		// serialised-closure fragility and a second plugin binary would
+		// serialized-closure fragility and a second plugin binary would
 		// duplicate all the packaging, discovery and release machinery.
 		// homeserverUrl is a public URL, so no transport either.
 		infer.Resource(matrix.BotAccount{}),

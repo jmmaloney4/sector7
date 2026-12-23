@@ -53,7 +53,7 @@ out=$(WARM_GATE=packages.seed \
   bash "$here/warm-gate.sh" <<<"$matrix" 2>&1) || rc=$?
 [ "$rc" = 1 ] || fail "the warm gate must fail fast on the seed its base is warming (rc=$rc): $out"
 
-# The field both consumers key on (checked last, so the behaviour above reports first).
+# The field both consumers key on (checked last, so the behavior above reports first).
 [ "$(jq -r 'map(.store_path) | all(type == "string" and startswith("/nix/store/"))' <<<"$matrix")" = true ] ||
   fail "every include entry must carry its out path as store_path (got $(jq -c 'map(.store_path)' <<<"$matrix"))"
 
