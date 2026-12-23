@@ -47,18 +47,23 @@ if [ "${#attrs[@]}" -gt 1 ]; then
     echo "build-attrs: BUILD_ATTR_TIMEOUT=$per_attr is not <integer>[s|m|h]" >&2
     exit 1
   fi
+  n=$((10#${BASH_REMATCH[1]}))
   case "${BASH_REMATCH[2]}" in
-  m) per_attr_s=$((10#${BASH_REMATCH[1]} * 60)) ;;
-  h) per_attr_s=$((10#${BASH_REMATCH[1]} * 3600)) ;;
-  *) per_attr_s=$((10#${BASH_REMATCH[1]})) ;;
+  m) per_attr_s=$((n * 60)) ;;
+  h) per_attr_s=$((n * 3600)) ;;
+  *) per_attr_s=$n ;;
   esac
+  # timeout reads 0 as "no limit", which would drop the cap without a word.
+  if [ "$per_attr_s" -eq 0 ]; then
+    echo "build-attrs: BUILD_ATTR_TIMEOUT=$per_attr must be more than 0" >&2
+    exit 1
+  fi
   # --kill-after: nix-fast-build that ignores TERM must not outlive its limit.
   limit=(timeout --kill-after=2m "$per_attr")
 fi
 
 built=()
 failed=()
-timed_out=()
 rows=()
 i=0
 for attr in "${attrs[@]}"; do
@@ -71,26 +76,23 @@ for attr in "${attrs[@]}"; do
   fi
   rc=0
   "${limit[@]}" nix-fast-build --skip-cached --no-nom -j 1 "${link_args[@]}" --flake "$attr" || rc=$?
+  took=$((SECONDS - start))
+  echo "::endgroup::"
+  # Each failure is annotated as soon as its target ends, not after the loop: if
+  # the job timeout kills a batch mid-loop, the targets that already failed keep
+  # their by-name annotation.
   if [ "$rc" -eq 0 ]; then
     built+=("$attr")
-    rows+=("| \`$attr\` | ✅ | $((SECONDS - start)) s |")
-  elif [ "${#limit[@]}" -gt 0 ] && { [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ $((SECONDS - start)) -ge "$per_attr_s" ]; }; }; then
+    rows+=("| \`$attr\` | ✅ | $took s |")
+  elif [ "${#limit[@]}" -gt 0 ] && { [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ "$took" -ge "$per_attr_s" ]; }; }; then
     # 124: timeout sent TERM at the limit. 137: it had to KILL after --kill-after,
     # but a kernel OOM kill is 137 too, so that counts only once the limit has passed.
     failed+=("$attr")
-    timed_out+=("$attr")
-    rows+=("| \`$attr\` | ⏱️ timed out | $((SECONDS - start)) s |")
-  else
-    failed+=("$attr")
-    rows+=("| \`$attr\` | ❌ | $((SECONDS - start)) s |")
-  fi
-  echo "::endgroup::"
-done
-
-for attr in "${failed[@]}"; do
-  if [[ " ${timed_out[*]} " == *" $attr "* ]]; then
+    rows+=("| \`$attr\` | ⏱️ timed out | $took s |")
     echo "::error title=${attr}::nix build timed out for ${attr} after ${per_attr} (BUILD_ATTR_TIMEOUT); the rest of the batch went on"
   else
+    failed+=("$attr")
+    rows+=("| \`$attr\` | ❌ | $took s |")
     echo "::error title=${attr}::nix build failed for ${attr} (see its log group above)"
   fi
 done

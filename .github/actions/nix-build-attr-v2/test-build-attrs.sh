@@ -52,6 +52,11 @@ grep -Fqx "::error title=.#checks.x.bad1::nix build failed for .#checks.x.bad1 (
 grep -Fq "::error title=.#checks.x.bad2::" "$work/stdout" || fail "bad2 not annotated"
 [ "$(grep -c '::error' "$work/stdout")" = 2 ] || fail "only the failures are annotated"
 grep -Fq "### Batch: 2 built, 2 failed" "$work/summary" || fail "summary header"
+# Each failure is annotated when its target ends, before the next target starts, so
+# a job timeout mid-batch cannot drop the annotations of targets already failed.
+err_line=$(grep -n '::error title=.#checks.x.bad1::' "$work/stdout" | cut -d: -f1)
+next_line=$(grep -n 'Building via nix-fast-build: .#checks.x.b$' "$work/stdout" | cut -d: -f1)
+[ "$err_line" -lt "$next_line" ] || fail "bad1 annotated only after later targets ran"
 
 # A clean batch passes.
 run $'.#checks.x.a\n.#checks.x.b'
@@ -82,7 +87,7 @@ grep -Fqx "::error title=.#checks.x.oom::nix build failed for .#checks.x.oom (se
   fail "a SIGKILL before the limit must not read as a timeout: $(cat "$work/stdout")"
 
 # A limit this script cannot read in seconds is refused, never replaced by a default.
-for bad in soon a1m 5d; do
+for bad in soon a1m 5d 0 00s; do
   BUILD_ATTR_TIMEOUT=$bad run ".#checks.x.a .#checks.x.b"
   [ "$rc" = 1 ] || fail "BUILD_ATTR_TIMEOUT=$bad must fail (rc=$rc)"
   [ ! -s "$work/log" ] || fail "BUILD_ATTR_TIMEOUT=$bad must fail before building"
