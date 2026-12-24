@@ -81,8 +81,12 @@ if [ "${SCRIPT_MODE}" = "push" ]; then
   # Same convention as push-nix-image (sector7#577). On a host daemon's store (NIX_REMOTE=daemon,
   # a warm-store runner) the daemon does the GC, and a root under this pod's tmp is a symlink
   # the host cannot see (zeus#6712): the root goes in the host-visible directory, and with none
-  # the push is refused, because pushing unrooted is the defect. On an own store a local
-  # directory is a real root.
+  # the push is refused, because pushing unrooted is the defect. Otherwise (an own store, or a
+  # daemon reached without NIX_REMOTE, as from an operator's shell: this process shares the
+  # host's filesystem) `nix build --out-link` registers the link as an indirect root in
+  # /nix/var/nix/gcroots/auto, which the GC follows, so a private temp directory is a real
+  # root for as long as it exists. (Checked on itachi: that directory holds indirect roots
+  # to paths under /tmp and under worktrees' .direnv.)
   gcroots_base="${CI_GCROOTS_BASE:-/nix/var/ci-gcroots}"
   if [ -n "${CI_GCROOTS_JOB_DIR:-}" ] && [ -d "${CI_GCROOTS_JOB_DIR}" ]; then
     ROOT_DIR=$(mktemp -d "${CI_GCROOTS_JOB_DIR}/push-image-XXXXXX")
