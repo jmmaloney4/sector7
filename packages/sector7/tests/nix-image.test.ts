@@ -1,10 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as command from "@pulumi/command";
 import * as pulumi from "@pulumi/pulumi";
 import {
-	afterAll,
 	afterEach,
 	beforeAll,
 	beforeEach,
@@ -17,6 +16,7 @@ import { NixImage } from "../nix-image/nix-image";
 import { NixImagePushGroup } from "../nix-image/push-group";
 import { REPO_ROOT_SIDECAR } from "../nix-output/nix-output";
 import { cleanupFlakeRoots, makeFlakeRoot } from "./helpers/flake-root";
+import { useIsolatedCwd } from "./helpers/isolated-cwd";
 
 vi.mock("node:child_process", () => ({
 	execFileSync: vi.fn(),
@@ -99,9 +99,7 @@ beforeEach(() => {
 	vi.mocked(execFileSync).mockReturnValue(`${MOCK_DRV_PATH}\n`);
 });
 
-afterAll(() => {
-	rmSync(".pulumi/command-logs", { recursive: true, force: true });
-});
+useIsolatedCwd();
 
 function resolveOutput<T>(value: pulumi.Input<T>): Promise<T> {
 	return new Promise((resolve) => {
