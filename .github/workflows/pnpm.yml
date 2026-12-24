@@ -45,6 +45,16 @@ on:
         required: false
         default: ''
         type: string
+      check-timeout-minutes:
+        description: 'Job timeout for analyze and verify-lockfile, in minutes. GitHub''s default is 360. Successful runs take under 6 min.'
+        required: false
+        default: 20
+        type: number
+      publish-timeout-minutes:
+        description: 'Job timeout for each publish-packages job, in minutes. GitHub''s default is 360. No run history to size it from, so this is a hang backstop, not a budget.'
+        required: false
+        default: 60
+        type: number
     secrets:
       BINARY_CACHE_TOKEN:
         description: 'Optional Attic token used to push built store paths into the binary cache'
@@ -53,6 +63,7 @@ jobs:
   analyze:
     name: "🧱 analyze pnpm packages"
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.check-timeout-minutes }}
     permissions:
       contents: read
       packages: read
@@ -110,6 +121,7 @@ jobs:
   verify-lockfile:
     name: "🔒 verify pnpm-lock.yaml"
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.check-timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -145,6 +157,7 @@ jobs:
     name: "🚀 publish (${{ inputs.target }}): ${{ matrix.name }}"
     needs: [analyze, verify-lockfile]
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.publish-timeout-minutes }}
     if: needs.analyze.outputs.has_packages == 'true'
     strategy:
       fail-fast: false

@@ -15,6 +15,11 @@ on:
         description: 'Git ref to checkout and build'
         required: true
         type: string
+      timeout-minutes:
+        description: 'Job timeout for each of cargo check, test and clippy, in minutes. GitHub''s default is 360. No successful run history to size it from, so this is a hang backstop, not a budget.'
+        required: false
+        default: 60
+        type: number
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   # Never cancel a running job when a newer commit queues (Jack, 2026-11-09);
@@ -28,6 +33,7 @@ jobs:
   cargo-check:
     name: "🔬 cargo check"
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +64,7 @@ jobs:
     name: "🧪 cargo test"
     needs: cargo-check
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,6 +109,7 @@ jobs:
     name: "🧑‍🏫 cargo clippy"
     needs: cargo-check
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

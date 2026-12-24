@@ -115,6 +115,11 @@ on:
         required: false
         default: 10
         type: number
+      publish-timeout-minutes:
+        description: 'Job timeout for each publish-listed-images job (one image), in minutes. GitHub''s default is 360. No run history to size it from; build-and-push-images is a `uses:` job, which takes no timeout-minutes; the workflow it calls bounds it (push-nix-image.yml, timeout-minutes, 45 by default) from the pin that carries that input.'
+        required: false
+        default: 60
+        type: number
     secrets:
       REGISTRY_PASSWORD:
         description: 'Registry password/token (usually GITHUB_TOKEN)'
@@ -376,6 +381,7 @@ jobs:
     needs: [detect, build-first, build]
     if: ${{ !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.listed_images != '[]' && needs.detect.outputs.listed_images != '' }}
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.publish-timeout-minutes }}
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max-parallel }}

@@ -56,6 +56,11 @@ on:
         required: false
         default: ''
         type: string
+      timeout-minutes:
+        description: 'Job timeout for manage-adrs, in minutes. GitHub''s default is 360. Successful runs take under 5 min.'
+        required: false
+        default: 20
+        type: number
 permissions:
   contents: write
   pull-requests: write
@@ -64,6 +69,7 @@ jobs:
     name: ${{ inputs.reservation_ref != '' && format('reserve ADR numbers on {0}', inputs.reservation_ref) || format('push placeholder to {0}', inputs.base_ref) }}
     if: github.actor != 'github-actions[bot]'
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

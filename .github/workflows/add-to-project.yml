@@ -22,6 +22,11 @@ on:
         required: false
         default: OR
         type: string
+      timeout-minutes:
+        description: 'Job timeout for add-to-project, in minutes. GitHub''s default is 360. No successful run history to size it from, so this is a hang backstop, not a budget.'
+        required: false
+        default: 60
+        type: number
     secrets:
       github-token:
         description: 'GitHub personal access token with project write access'
@@ -31,6 +36,7 @@ permissions:
 jobs:
   add-to-project:
     runs-on: ${{ (startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '{')) && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       # sector7's own actions run from this workflow's commit, so a caller's
       # pin on the workflow pins every action it runs (zeus#5442). Keep this

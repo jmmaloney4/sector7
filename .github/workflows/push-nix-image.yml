@@ -65,6 +65,11 @@ on:
         required: false
         default: false
         type: boolean
+      timeout-minutes:
+        description: 'Job timeout for push-image (nix setup, the image build and the registry and cache pushes), in minutes. GitHub''s default is 360, and a hung job holds its runner (and its Kueue slot) the whole time: push-image jobs hung 2h+ on a blocking nix garbage-collector lock on 2026-12-23 (seven#1633). Successful runs took up to 26 min (p95 16 min).'
+        required: false
+        default: 45
+        type: number
     secrets:
       REGISTRY_USERNAME:
         description: 'Registry username (defaults to github.actor)'
@@ -81,6 +86,7 @@ env:
 jobs:
   push-image:
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     env:
       BINARY_CACHE_TOKEN: ${{ secrets.BINARY_CACHE_TOKEN }}
     permissions:
