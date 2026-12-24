@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as command from "@pulumi/command";
 import * as pulumi from "@pulumi/pulumi";
 import {
-	afterAll,
 	afterEach,
 	beforeAll,
 	beforeEach,
@@ -14,7 +14,9 @@ import {
 } from "vitest";
 import { NixImage } from "../nix-image/nix-image";
 import { NixImagePushGroup } from "../nix-image/push-group";
+import { REPO_ROOT_SIDECAR } from "../nix-output/nix-output";
 import { cleanupFlakeRoots, makeFlakeRoot } from "./helpers/flake-root";
+import { useIsolatedCwd } from "./helpers/isolated-cwd";
 
 vi.mock("node:child_process", () => ({
 	execFileSync: vi.fn(),
@@ -97,9 +99,7 @@ beforeEach(() => {
 	vi.mocked(execFileSync).mockReturnValue(`${MOCK_DRV_PATH}\n`);
 });
 
-afterAll(() => {
-	rmSync(".pulumi/command-logs", { recursive: true, force: true });
-});
+useIsolatedCwd();
 
 function resolveOutput<T>(value: pulumi.Input<T>): Promise<T> {
 	return new Promise((resolve) => {
@@ -395,6 +395,58 @@ describe("NixImage", () => {
 		expect(pushCmds).toHaveLength(1);
 		const env = pushCmds[0].inputs.environment as Record<string, unknown>;
 		expect(env.STORE_PATH).toBe("/nix/store/abc123-my-image");
+	});
+
+	it("gives the push command what it needs to rebuild its own input (#572)", async () => {
+		// The push realises its image itself right before copying, because the
+		// build step's `--no-link` output is unrooted and can be collected before
+		// the push runs. That needs the flake attribute and the build tree.
+		const img = new NixImage("test-self-realise", {
+			nixAttr: "packages.x86_64-linux.my-image",
+			imageName: "my-image",
+			imageTag: "dev",
+			artifactRegistryUrl: "us-east1-docker.pkg.dev/my-project/my-repo",
+			repoRoot: TEST_REPO_ROOT,
+		});
+
+		await resolveOutput(img.digest);
+
+		const pushCmds = byName("test-self-realise-push");
+		expect(pushCmds).toHaveLength(1);
+		const env = pushCmds[0].inputs.environment as Record<string, unknown>;
+		expect(env.NIX_ATTR).toBe("packages.x86_64-linux.my-image");
+		// The tree travels out-of-band, as for NixOutput (ADR-021): never as a
+		// tracked input, so it cannot churn across checkouts.
+		expect(JSON.stringify(pushCmds[0].inputs)).not.toContain(TEST_REPO_ROOT);
+		const sidecar = join(
+			".pulumi/command-logs/test-self-realise",
+			REPO_ROOT_SIDECAR,
+		);
+		expect(readFileSync(sidecar, "utf8").trim()).toBe(TEST_REPO_ROOT);
+	});
+
+	it("keeps the push command's triggers unchanged, so no consumer replaces (#572)", async () => {
+		// `triggers` is what forces a REPLACE on a Command; everything else is an
+		// in-place update that re-runs once. Adding to the push's triggers would
+		// replace the push in every consumer's next up.
+		const img = new NixImage("test-push-triggers", {
+			nixAttr: "packages.x86_64-linux.my-image",
+			imageName: "my-image",
+			imageTag: "dev",
+			artifactRegistryUrl: "us-east1-docker.pkg.dev/my-project/my-repo",
+			repoRoot: TEST_REPO_ROOT,
+			triggers: ["extra"],
+		});
+
+		await resolveOutput(img.digest);
+
+		const pushCmds = byName("test-push-triggers-push");
+		expect(pushCmds[0].inputs.triggers).toEqual([
+			"dev",
+			"/nix/store/abc123-my-image",
+			"extra",
+		]);
+		expect(pushCmds[0].inputs.create).toBe("bash -s");
 	});
 
 	it("registers its push into an explicit push group (build mode)", async () => {

@@ -26,6 +26,7 @@ import {
 	makeEmptyRoot,
 	makeFlakeRoot,
 } from "./helpers/flake-root";
+import { useIsolatedCwd } from "./helpers/isolated-cwd";
 
 vi.mock("node:child_process", () => ({
 	execFileSync: vi.fn(),
@@ -128,9 +129,7 @@ beforeEach(() => {
 	installMocks(false);
 });
 
-afterAll(() => {
-	rmSync(".pulumi/command-logs", { recursive: true, force: true });
-});
+useIsolatedCwd();
 
 function resolveOutput<T>(value: pulumi.Input<T>): Promise<T> {
 	return new Promise((resolve) => {
