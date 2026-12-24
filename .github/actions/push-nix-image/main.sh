@@ -57,7 +57,8 @@ summary() { if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$1" >>"$GITHUB_STEP
 
 # The credential goes into a mode-600 authfile, never onto a command line.
 authdir="$(mktemp -d)"
-trap 'rm -rf "$authdir"' EXIT
+rootdir=""
+trap 'rm -rf "$authdir"; if [ -n "$rootdir" ]; then rm -rf -- "$rootdir"; fi' EXIT
 authfile="${authdir}/auth.json"
 (
   umask 077
@@ -96,10 +97,33 @@ if [ "$CONTENT_TAG" = true ]; then
   TAGS="${content}${TAGS:+,${TAGS}}"
 fi
 
+# sector7#576: hold a GC root on the image and on its copyTo script, with their closures
+# (the layer JSONs), from the build to the end of the last push. On a warm-store runner
+# (NIX_REMOTE=daemon) the host daemon GCs, and an unrooted path vanishes between realise
+# and upload ("readlink /nix/store/...", zeus R24). A root under the pod's tmp is a dangling
+# symlink to the HOST daemon (zeus#6712), so the root goes in seven's host-visible
+# ci-gcroots directory; with an own store a local directory is a real root.
+gcroots_base="${CI_GCROOTS_BASE:-/nix/var/ci-gcroots}"
+if [ -n "${CI_GCROOTS_JOB_DIR:-}" ] && [ -d "$CI_GCROOTS_JOB_DIR" ]; then
+  rootdir="$(mktemp -d "${CI_GCROOTS_JOB_DIR}/push-image-XXXXXX")"
+elif [ "${NIX_REMOTE:-}" = daemon ]; then
+  if [ -d "$gcroots_base" ] && [ -w "$gcroots_base" ]; then
+    rootdir="$(mktemp -d "${gcroots_base}/${GITHUB_RUN_ID:-0}-push-image-XXXXXX")"
+  else
+    # Refuse rather than push on an unrooted path: that is the failure being fixed.
+    echo "❌ NIX_REMOTE=daemon but ${gcroots_base} is missing or not writable: the host GC can delete the image mid-push (sector7#576)." >&2
+    exit 1
+  fi
+else
+  rootdir="$(mktemp -d "${authdir}/roots-XXXXXX")"
+fi
+
 echo "Building Nix image: ${ATTR}"
 phase_start=$SECONDS
-# Build the image once
-nix build "${ATTR}" -L ${nix_opts[@]+"${nix_opts[@]}"}
+# Build the image once, rooted
+nix build "${ATTR}" -L --out-link "${rootdir}/image" ${nix_opts[@]+"${nix_opts[@]}"}
+# The push script and the layers it reads, rooted before anything runs them
+nix build "${ATTR}.passthru.copyTo" -L --out-link "${rootdir}/copyTo" ${nix_opts[@]+"${nix_opts[@]}"}
 build_s=$((SECONDS - phase_start))
 
 IFS=',' read -ra TAG_ARRAY <<<"$TAGS"
