@@ -11,7 +11,8 @@
 #                     after another, so one slow target delays the rest).
 # stdout: the same array, except that the batchable entries are replaced by batch
 #         entries {category: "batch", system, name: "small-<i>-of-<n>",
-#         flake_attr: "<attr> <attr> ...", targets: <count>}.
+#         flake_attr: "<attr> <attr> ...", targets: <count>} plus, when any target has
+#         one, drv_path: "<drv> <drv> ..." in the same order ("-" for none).
 #
 # Batchable: not an image, not build-first, no `runs_on` hint (it names its own
 # runner), no SOLO match. Everything else passes through as is, in order, ahead of
@@ -75,5 +76,10 @@ jq -c --argjson flags "$flags_json" --argjson size "$size" '
          system: $chunk[0].system,
          name: "small-\($i + 1)-of-\($n)",
          flake_attr: ($chunk | map(.flake_attr) | join(" ")),
-         targets: ($chunk | length)}]
+         targets: ($chunk | length)}
+        # drv_path pairs with flake_attr by position, "-" for a target without one;
+        # absent when none has one, so an old matrix keeps its shape (seven#1682).
+        + (if ($chunk | any(.drv_path != null))
+           then {drv_path: ($chunk | map(.drv_path // "-") | join(" "))}
+           else {} end)]
 ' <<<"$matrix"

@@ -11,6 +11,13 @@
 #                     batch moves on. A lone attribute has no per-attribute limit: the
 #                     job's timeout-minutes bounds it, and solo/build-first jobs are
 #                     where the long builds go.
+#         DRV_PATHS   optional, whitespace-separated, one per attribute in order ("-" for
+#                     none): the derivations detect already evaluated (seven#1682, ADR 079
+#                     Decision 4). An attribute whose derivation is valid in this store is
+#                     built with `nix build '<drv>^*'`, which evaluates nothing; any other
+#                     attribute (no drv, or one this store lacks, as on a cold runner) goes
+#                     through nix-fast-build, which does. A count that differs from the
+#                     attributes is an error: pairing by position must never slip.
 # stdout: build logs; one `::error title=<attr>::` annotation per failed attribute, so
 #         a batch keeps per-check failure attribution in the PR's annotations; a
 #         timed-out attribute's annotation says it timed out and after how long
@@ -38,6 +45,24 @@ if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
   mkdir -p "$CI_GCROOTS_JOB_DIR/tmp"
   export TMPDIR="$CI_GCROOTS_JOB_DIR/tmp"
 fi
+
+# Detect's derivations, paired with attrs by position.
+read -r -d '' -a drvs <<<"${DRV_PATHS:-}" || true
+if [ "${#drvs[@]}" -gt 0 ] && [ "${#drvs[@]}" -ne "${#attrs[@]}" ]; then
+  echo "build-attrs: DRV_PATHS has ${#drvs[@]} entries for ${#attrs[@]} attributes" >&2
+  exit 1
+fi
+
+# nix-fast-build evaluates, and `nix shell nixpkgs#nix-fast-build` evaluates nixpkgs, so
+# it is only fetched when an attribute needs it.
+# timeout cannot run a shell function, so this sets the command array `fb`.
+fast_build_cmd() {
+  if command -v nix-fast-build >/dev/null 2>&1; then
+    fb=(nix-fast-build)
+  else
+    fb=(nix -L shell nixpkgs#nix-fast-build -c nix-fast-build)
+  fi
+}
 
 limit=()
 if [ "${#attrs[@]}" -gt 1 ]; then
@@ -68,14 +93,30 @@ rows=()
 i=0
 for attr in "${attrs[@]}"; do
   echo "::group::$attr"
-  echo "Building via nix-fast-build: $attr"
   start=$SECONDS
   i=$((i + 1))
   if [ -n "${CI_GCROOTS_JOB_DIR:-}" ]; then
     link_args=(--out-link "$CI_GCROOTS_JOB_DIR/result-$i")
   fi
+  drv="${drvs[$((i - 1))]:--}"
+  # Only a well-formed store path, valid in this store, is built directly.
+  if [ "$drv" != "-" ] && ! [[ $drv =~ ^/nix/store/[0-9a-z]{32}-[A-Za-z0-9+._?=-]+\.drv$ ]]; then
+    echo "build-attrs: ignoring a malformed derivation path for $attr; evaluating instead"
+    drv=-
+  fi
+  if [ "$drv" != "-" ] && ! nix-store --check-validity "$drv" 2>/dev/null; then
+    echo "build-attrs: $drv is not in this store (a cold runner); evaluating $attr instead"
+    drv=-
+  fi
   rc=0
-  "${limit[@]}" nix-fast-build --skip-cached --no-nom -j 1 "${link_args[@]}" --flake "$attr" || rc=$?
+  if [ "$drv" != "-" ]; then
+    echo "Building via nix build: $attr ($drv)"
+    "${limit[@]}" nix build --print-build-logs "${link_args[@]}" "${drv}^*" || rc=$?
+  else
+    echo "Building via nix-fast-build: $attr"
+    fast_build_cmd
+    "${limit[@]}" "${fb[@]}" --skip-cached --no-nom -j 1 "${link_args[@]}" --flake "$attr" || rc=$?
+  fi
   took=$((SECONDS - start))
   echo "::endgroup::"
   # Each failure is annotated as soon as its target ends, not after the loop: if

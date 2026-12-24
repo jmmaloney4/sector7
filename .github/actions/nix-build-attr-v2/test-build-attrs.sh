@@ -127,4 +127,75 @@ CI_GCROOTS_JOB_DIR="$gc" run ".#checks.x.a .#checks.x.b .#checks.x.c"
   fail "out-link bases must be distinct per attribute: $(cat "$work/log.args")"
 grep -q -- '--no-link' "$work/log.args" && fail "warm-store run must not pass --no-link"
 
+# --- seven#1682: build detect's derivations, no evaluation -------------------------
+# A valid .drv is built with `nix build '<drv>^*'`; a missing or unknown one falls
+# back to nix-fast-build, so a cold runner whose store lacks it still builds.
+d1=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-one.drv
+d2=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-two.drv
+d3=/nix/store/cccccccccccccccccccccccccccccccc-bad.drv
+{
+  printf '#!%s\n' "$(command -v bash)"
+  cat <<'STUB'
+# nix-store --check-validity <drv>: valid unless the name says "missing"
+[[ $2 != *missing* ]]
+STUB
+} >"$work/bin/nix-store"
+{
+  printf '#!%s\n' "$(command -v bash)"
+  cat <<'STUB'
+echo "nix $*" >>"$STUB_NIX_LOG"
+for a in "$@"; do last=$a; done
+[[ $last != *bad* ]]
+STUB
+} >"$work/bin/nix"
+chmod +x "$work/bin/nix-store" "$work/bin/nix"
+drvrun() {
+  : >"$work/out"
+  : >"$work/summary"
+  : >"$work/log"
+  : >"$work/log.args"
+  : >"$work/nixlog"
+  rc=0
+  PATH="$work/bin:$PATH" STUB_LOG="$work/log" STUB_NIX_LOG="$work/nixlog" GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY="$work/summary" \
+    FLAKE_ATTR="$1" DRV_PATHS="$2" bash "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
+}
+
+# A valid derivation: built by nix build, nix-fast-build (which evaluates) never runs.
+drvrun ".#checks.x.a" "$d1"
+[ "$rc" = 0 ] || fail "drv build rc=$rc: $(cat "$work/stdout")"
+[ ! -s "$work/log" ] || fail "nix-fast-build ran for a valid derivation: $(cat "$work/log")"
+grep -Fq "nix build" "$work/nixlog" && grep -Fq -- "${d1}^*" "$work/nixlog" || fail "nix build of ${d1}^*: $(cat "$work/nixlog")"
+[ "$(cat "$work/out")" = "built=.#checks.x.a" ] || fail "drv built output: $(cat "$work/out")"
+
+# A derivation the store lacks (a cold runner): the old path, with a visible note.
+drvrun ".#checks.x.a" "/nix/store/dddddddddddddddddddddddddddddddd-missing.drv"
+[ "$rc" = 0 ] || fail "fallback rc=$rc"
+[ ! -s "$work/nixlog" ] || fail "nix build ran for a derivation the store lacks"
+[ "$(wc -l <"$work/log" | tr -d ' ')" = 1 ] || fail "fallback did not run nix-fast-build"
+grep -Fq "not in this store" "$work/stdout" || fail "fallback is silent: $(cat "$work/stdout")"
+
+# A batch pairs derivations by position; "-" is an attribute without one. A failing
+# derivation fails by name and the batch goes on.
+drvrun ".#checks.x.a .#checks.x.b .#checks.x.bad .#checks.x.c" "$d1 - $d3 $d2"
+[ "$rc" = 1 ] || fail "drv batch with a failure must fail (rc=$rc)"
+[ "$(cat "$work/out")" = "built=.#checks.x.a .#checks.x.b .#checks.x.c" ] || fail "drv batch built: $(cat "$work/out")"
+[ "$(wc -l <"$work/nixlog" | tr -d ' ')" = 3 ] || fail "three derivations are built by nix build: $(cat "$work/nixlog")"
+[ "$(wc -l <"$work/log" | tr -d ' ')" = 1 ] || fail "only the attr without a derivation uses nix-fast-build"
+grep -Fqx "::error title=.#checks.x.bad::nix build failed for .#checks.x.bad (see its log group above)" "$work/stdout" ||
+  fail "failed derivation not annotated by attribute"
+
+# NEGATIVE CONTROL: a malformed path is never passed to nix (refused, falls back).
+drvrun ".#checks.x.a" '/nix/store/x; echo pwned'
+[ ! -s "$work/nixlog" ] || fail "a malformed derivation reached nix build"
+# A count that does not match the attributes is a loud error, not a silent mispairing.
+drvrun ".#checks.x.a .#checks.x.b" "$d1"
+[ "$rc" = 1 ] || fail "mismatched DRV_PATHS count must fail (rc=$rc)"
+[ ! -s "$work/log" ] && [ ! -s "$work/nixlog" ] || fail "mismatched count built something"
+
+# Warm-store runner: the derivation build roots its outputs in the job dir like the old path.
+CI_GCROOTS_JOB_DIR="$gc" drvrun ".#checks.x.a .#checks.x.b" "$d1 $d2"
+[ "$rc" = 0 ] || fail "gcroots drv rc=$rc"
+[ "$(grep -o -- "--out-link $gc/result-[0-9]*" "$work/nixlog" | sort -u | wc -l | tr -d ' ')" = 2 ] ||
+  fail "drv builds need distinct out-links in the job dir: $(cat "$work/nixlog")"
+
 echo "test-build-attrs: ok"

@@ -52,4 +52,18 @@ b="$(jq -c reverse <<<"$checks" | batch 3)"
 # The real shape: 186 small checks at 32 a batch -> 6 jobs instead of 186.
 [ "$(entries 186 checks | batch 32 | jq length)" = 6 ] || fail "186/32"
 
+# drv_path (seven#1682): a batch entry carries its targets' derivations in flake_attr's
+# order, "-" for a target without one, so build-attrs.sh can pair them by position.
+withdrv="$(jq -c 'to_entries | map(.value + (if .key % 3 == 2 then {} else {drv_path: "/nix/store/d\(.key).drv"} end))' <<<"$(entries 6 checks)")"
+out="$(batch 6 <<<"$withdrv")"
+[ "$(jq -r '.[0].drv_path' <<<"$out")" = "/nix/store/d0.drv /nix/store/d1.drv - /nix/store/d3.drv /nix/store/d4.drv -" ] ||
+  fail "batch drv_path order: $out"
+[ "$(jq -r '.[0].flake_attr | split(" ") | length' <<<"$out")" = "$(jq -r '.[0].drv_path | split(" ") | length' <<<"$out")" ] ||
+  fail "drv_path and flake_attr must pair one to one"
+# No target has one: the key is absent (old matrices keep their shape).
+[ "$(batch 6 <<<"$checks" | jq -r '.[0] | has("drv_path")')" = false ] || fail "absent drv_path must stay absent"
+# A pass-through entry keeps its own drv_path untouched.
+solo="$(batch 6 'checks.t100' <<<"$withdrv")"
+[ "$(jq -r '.[] | select(.name == "t100") | .drv_path' <<<"$solo")" = "/nix/store/d0.drv" ] || fail "solo drv_path lost"
+
 echo "test-batch-matrix: ok"

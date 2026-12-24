@@ -4,6 +4,10 @@ inputs:
   flake-attr:
     description: 'Flake attribute to build, e.g. .#checks.x86_64-linux.foo, or several separated by whitespace (a batch entry from batch-matrix.sh): each is built, a failure does not stop the rest, and each failure gets its own annotation.'
     required: true
+  drv-path:
+    description: 'The derivation detect evaluated for this attribute, or several separated by whitespace in the order of flake-attr ("-" for an attribute without one): a batch entry''s drv_path from detect. Built with `nix build ''<drv>^*''`, which evaluates nothing, when it is valid in this runner''s store; otherwise the attribute is built through nix-fast-build as before (seven#1682, ADR 079 Decision 4).'
+    required: false
+    default: ''
   runs-on:
     description: 'The caller runs-on value (JSON array string or label); decides whether the FlakeHub cache is used.'
     required: true
@@ -70,11 +74,15 @@ runs:
         else
           echo "Own nix store; roots stay local."
         fi
-    - name: "🚀 build with nix-fast-build"
+    # Plain bash, not `nix shell nixpkgs#nix-fast-build`: that wrapper evaluates nixpkgs
+    # for every job. build-attrs.sh fetches nix-fast-build only for an attribute whose
+    # derivation this store lacks.
+    - name: "🚀 build"
       id: build
-      shell: 'nix -L shell nixpkgs#nix-fast-build -c bash {0}'
+      shell: bash
       env:
         FLAKE_ATTR: ${{ inputs.flake-attr }}
+        DRV_PATHS: ${{ inputs.drv-path }}
       run: bash "${{ github.action_path }}/build-attrs.sh"
     # Also after a failed build: a batch's other targets did build, and caching them
     # spares the next run. `built` holds only the attributes that succeeded.

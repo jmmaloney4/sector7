@@ -65,6 +65,11 @@ on:
         required: false
         default: ''
         type: string
+      detect-runs-on:
+        description: 'Runner label(s) for the detect job only, which runs the one whole-flake evaluation of the run (same format as runs-on). Empty (default) uses priority-runs-on, then runs-on. Point it at the eval lane (`["self-hosted","eval"]`): a ClusterQueue of a fixed few runners, so only that many evaluations run at once on the host (seven#1682, ADR 079 Decision 4). Build jobs build detect''s derivations and do not evaluate on a warm runner.'
+        required: false
+        default: ''
+        type: string
       priority-runs-on:
         description: 'Runner label(s) for the jobs that gate a run but build little: detect and build-first, which every later job waits on, and the final nix gate verdict (same format as runs-on). Empty (default) uses runs-on. Point it at a small, always-warm runner pool so a run does not queue behind other runs'' build jobs before it can even fan out (zeus#6708: 52 of a run''s first 63 min were queue wait for these two). A meta.ci.runner hint still wins for a build-first target.'
         required: false
@@ -148,7 +153,7 @@ jobs:
   detect:
     name: '☃️ detect flake outputs'
     timeout-minutes: ${{ inputs.detect-timeout-minutes }}
-    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
+    runs-on: ${{ startsWith((inputs.detect-runs-on || inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.detect-runs-on || inputs.priority-runs-on || inputs.runs-on)) || (inputs.detect-runs-on || inputs.priority-runs-on || inputs.runs-on) }}
     outputs:
       build_matrix_include: ${{ steps.split.outputs.build_matrix_include }}
       build_has_work: ${{ steps.split.outputs.build_has_work }}
@@ -179,8 +184,8 @@ jobs:
           ref: ${{ job.workflow_sha }}
       - uses: ./.sector7/.github/actions/nix-setup
         with:
-          runs-on: ${{ (inputs.priority-runs-on || inputs.runs-on) }}
-          cache: ${{ !contains((inputs.priority-runs-on || inputs.runs-on), 'self-hosted') && inputs.binary-cache-url == '' }}
+          runs-on: ${{ (inputs.detect-runs-on || inputs.priority-runs-on || inputs.runs-on) }}
+          cache: ${{ !contains((inputs.detect-runs-on || inputs.priority-runs-on || inputs.runs-on), 'self-hosted') && inputs.binary-cache-url == '' }}
           extra-substituters: ${{ inputs.binary-cache-url }}
           extra-trusted-public-keys: ${{ inputs.binary-cache-public-key }}
           attic-endpoint: ${{ inputs.binary-cache-endpoint }}
@@ -297,6 +302,7 @@ jobs:
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
+          drv-path: ${{ matrix.drv_path }}
           runs-on: ${{ matrix.runs_on || (inputs.priority-runs-on || inputs.runs-on) }}
           binary-cache-url: ${{ inputs.binary-cache-url }}
           binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
@@ -340,6 +346,7 @@ jobs:
       - uses: ./.sector7/.github/actions/nix-build-attr-v2
         with:
           flake-attr: ${{ matrix.flake_attr }}
+          drv-path: ${{ matrix.drv_path }}
           runs-on: ${{ matrix.runs_on || inputs.runs-on }}
           binary-cache-url: ${{ inputs.binary-cache-url }}
           binary-cache-public-key: ${{ inputs.binary-cache-public-key }}
@@ -452,6 +459,17 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
+      # Every job that builds detect's derivations is done (this job needs them all), so
+      # drop the roots detect made for the run (compute-flake-build-matrix/main.sh,
+      # seven#1682). Hygiene, not the check: a failed delete must not fail the gate;
+      # the one-day age prune in nix-build-attr-v2 collects what this misses.
+      - name: Drop this run's derivation GC roots
+        shell: bash
+        run: |
+          for d in /nix/var/ci-gcroots/run-"${GITHUB_RUN_ID}"-*; do
+            [ -d "$d" ] && { rm -rf -- "$d" || echo "::warning title=GC roots not dropped::could not remove $d; it is aged out within a day"; }
+          done
+          exit 0
       - name: Fail unless every nix job succeeded or was skipped and nothing was deferred
         env:
           NEEDS: ${{ toJSON(needs) }}
