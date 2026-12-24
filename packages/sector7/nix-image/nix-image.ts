@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as command from "@pulumi/command";
 import * as pulumi from "@pulumi/pulumi";
 import { commandMarker } from "../nix-output/command-marker.ts";
-import { NixOutput } from "../nix-output/nix-output.ts";
+import { NixOutput, writeRepoRootSidecar } from "../nix-output/nix-output.ts";
 import { resolveRepoProvenance } from "../nix-output/repo-provenance.ts";
 import { getScriptPath } from "../scripts/index.ts";
 import { NixImagePushGroup } from "./push-group.ts";
@@ -207,6 +207,25 @@ export class NixImage extends pulumi.ComponentResource {
 					: (args.pushGroup ?? defaultPushGroupFor(args.artifactRegistryUrl));
 			const pushDependsOn = pushGroup?.dependencies() ?? [];
 
+			// The push realises its image itself, right before copying it (#572):
+			// the build step's output is unrooted, so by the time this runs a GC
+			// may have collected it, and a re-run would not rebuild it because the
+			// build step's triggers are unchanged. That needs the build tree, which
+			// travels out-of-band exactly as it does for NixOutput (ADR-021) — an
+			// untracked sidecar, never a Command input, so it cannot churn across
+			// checkouts. `NIX_ATTR` is a plain string and tracked; `triggers` stay
+			// as they were, so the push is updated in place, never replaced.
+			const repoRootReady: pulumi.Output<string> = pulumi
+				.output(args.repoRoot)
+				.apply((repoRoot) => {
+					writeRepoRootSidecar(commandLogStem, repoRoot);
+					return repoRoot;
+				});
+			// Order the push after the sidecar write without changing the value.
+			const storePath = pulumi
+				.all([nixOutput.storePath, repoRootReady])
+				.apply(([path]) => path);
+
 			// Push the built image from the store path
 			const pushCmd = new command.local.Command(
 				`${name}-push`,
@@ -216,11 +235,12 @@ export class NixImage extends pulumi.ComponentResource {
 					environment: {
 						...baseEnv,
 						SCRIPT_MODE: "push",
-						STORE_PATH: nixOutput.storePath,
+						STORE_PATH: storePath,
+						NIX_ATTR: args.nixAttr,
 					},
 					triggers: pulumi.all([
 						args.imageTag,
-						nixOutput.storePath,
+						storePath,
 						...(args.triggers ?? []),
 					]),
 				},

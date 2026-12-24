@@ -110,6 +110,10 @@ function makeHarness(opts: { present: boolean }): Harness {
 	};
 }
 
+// The script merges stderr into stdout (tee) once logging starts, so a refusal
+// after that point is on stdout; one before it is on stderr. Assert on both.
+const out = (r: { stdout: unknown; stderr: unknown }) =>
+	`${r.stdout}${r.stderr}`;
 const lines = (h: Harness) =>
 	readFileSync(h.log, "utf8").split("\n").filter(Boolean);
 const copyCount = (h: Harness) =>
@@ -123,7 +127,7 @@ describe("nix-image-push.sh push mode (sector7#572)", () => {
 
 		const r = h.run();
 
-		expect(r.stderr).not.toContain("no such file or directory");
+		expect(out(r)).not.toContain("no such file or directory");
 		expect(r.status).toBe(0);
 		const l = lines(h);
 		const build = l.findIndex((x) => x.startsWith("BUILD "));
@@ -152,6 +156,24 @@ describe("nix-image-push.sh push mode (sector7#572)", () => {
 		// ...and it is not left behind: one root per image would pile up.
 		const link = rooted[0].split(" ")[1];
 		expect(existsSync(link)).toBe(false);
+	});
+
+	it("pushes from a host with no ci-gcroots directory when NIX_REMOTE is not daemon", () => {
+		// An operator's `up` from itachi: a multi-user daemon, but this process
+		// shares the host's filesystem, so the daemon sees an out-link in a temp
+		// dir. There is no /nix/var/ci-gcroots there and the push must not
+		// demand one; only a pod (NIX_REMOTE=daemon) needs the host-visible dir.
+		const h = makeHarness({ present: true });
+		const r = h.run({
+			CI_GCROOTS_BASE: join(h.dir, "no-such-dir"),
+			STUB_ROOT_DIRS: h.dir,
+		});
+		expect(r.status).toBe(0);
+		expect(out(r)).not.toContain("host-visible");
+		expect(lines(h).filter((x) => x.startsWith("ROOTED-AT-COPY"))).toHaveLength(
+			1,
+		);
+		expect(copyCount(h)).toBe(1);
 	});
 
 	it("roots under the host-visible gcroots dir on a daemon store", () => {
@@ -196,7 +218,7 @@ describe("nix-image-push.sh push mode (sector7#572)", () => {
 			CI_GCROOTS_BASE: join(h.dir, "missing"),
 		});
 		expect(r.status).not.toBe(0);
-		expect(r.stderr).toContain("host-visible");
+		expect(out(r)).toContain("host-visible");
 		expect(copyCount(h)).toBe(0);
 	});
 
@@ -206,8 +228,8 @@ describe("nix-image-push.sh push mode (sector7#572)", () => {
 		const other = join(h.dir, "store", "zzz999-image-other.json");
 		const r = h.run({ STUB_BUILT_PATH: other });
 		expect(r.status).not.toBe(0);
-		expect(r.stderr).toContain(h.storePath);
-		expect(r.stderr).toContain(other);
+		expect(out(r)).toContain(h.storePath);
+		expect(out(r)).toContain(other);
 		expect(copyCount(h)).toBe(0);
 	});
 
@@ -222,7 +244,7 @@ describe("nix-image-push.sh push mode (sector7#572)", () => {
 		const h = makeHarness({ present: true });
 		const r = h.run({ NIX_ATTR: "" });
 		expect(r.status).not.toBe(0);
-		expect(r.stderr).toContain("NIX_ATTR");
+		expect(out(r)).toContain("NIX_ATTR");
 		expect(copyCount(h)).toBe(0);
 	});
 
