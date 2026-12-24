@@ -127,4 +127,139 @@ CI_GCROOTS_JOB_DIR="$gc" run ".#checks.x.a .#checks.x.b .#checks.x.c"
   fail "out-link bases must be distinct per attribute: $(cat "$work/log.args")"
 grep -q -- '--no-link' "$work/log.args" && fail "warm-store run must not pass --no-link"
 
+# --- seven#1682: build detect's derivations, no evaluation -------------------------
+# A valid .drv is built with `nix build '<drv>^*'`; a missing or unknown one falls
+# back to nix-fast-build, so a cold runner whose store lacks it still builds.
+d1=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-one.drv
+d2=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-two.drv
+d3=/nix/store/cccccccccccccccccccccccccccccccc-bad.drv
+{
+  printf '#!%s\n' "$(command -v bash)"
+  cat <<'STUB'
+# nix-store --check-validity <drv>: valid unless the name says "missing"
+[[ $2 != *missing* ]]
+STUB
+} >"$work/bin/nix-store"
+{
+  printf '#!%s\n' "$(command -v bash)"
+  cat <<'STUB'
+echo "nix $*" >>"$STUB_NIX_LOG"
+for a in "$@"; do last=$a; done
+[[ $last != *bad* ]]
+STUB
+} >"$work/bin/nix"
+chmod +x "$work/bin/nix-store" "$work/bin/nix"
+drvrun() {
+  : >"$work/out"
+  : >"$work/summary"
+  : >"$work/log"
+  : >"$work/log.args"
+  : >"$work/nixlog"
+  rc=0
+  PATH="$work/bin:$PATH" STUB_LOG="$work/log" STUB_NIX_LOG="$work/nixlog" GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY="$work/summary" \
+    FLAKE_ATTR="$1" DRV_PATHS="$2" bash "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
+}
+
+# A valid derivation: built by nix build, nix-fast-build (which evaluates) never runs.
+drvrun ".#checks.x.a" "$d1"
+[ "$rc" = 0 ] || fail "drv build rc=$rc: $(cat "$work/stdout")"
+[ ! -s "$work/log" ] || fail "nix-fast-build ran for a valid derivation: $(cat "$work/log")"
+grep -Fq "nix build" "$work/nixlog" && grep -Fq -- "${d1}^*" "$work/nixlog" || fail "nix build of ${d1}^*: $(cat "$work/nixlog")"
+# The cache push gets the derivation, not the attribute: it must not evaluate the checkout.
+[ "$(cat "$work/out")" = "built=${d1}^*" ] || fail "drv built output: $(cat "$work/out")"
+
+# A derivation the store lacks (a cold runner): the old path, with a visible note.
+drvrun ".#checks.x.a" "/nix/store/dddddddddddddddddddddddddddddddd-missing.drv"
+[ "$rc" = 0 ] || fail "fallback rc=$rc"
+[ ! -s "$work/nixlog" ] || fail "nix build ran for a derivation the store lacks"
+[ "$(wc -l <"$work/log" | tr -d ' ')" = 1 ] || fail "fallback did not run nix-fast-build"
+grep -Fq "not valid in this store" "$work/stdout" || fail "fallback is silent: $(cat "$work/stdout")"
+
+# A batch pairs derivations by position; "-" is an attribute without one. A failing
+# derivation fails by name and the batch goes on.
+drvrun ".#checks.x.a .#checks.x.b .#checks.x.bad .#checks.x.c" "$d1 - $d3 $d2"
+[ "$rc" = 1 ] || fail "drv batch with a failure must fail (rc=$rc)"
+[ "$(cat "$work/out")" = "built=${d1}^* .#checks.x.b ${d2}^*" ] || fail "drv batch built: $(cat "$work/out")"
+[ "$(wc -l <"$work/nixlog" | tr -d ' ')" = 3 ] || fail "three derivations are built by nix build: $(cat "$work/nixlog")"
+[ "$(wc -l <"$work/log" | tr -d ' ')" = 1 ] || fail "only the attr without a derivation uses nix-fast-build"
+grep -Fqx "::error title=.#checks.x.bad::nix build failed for .#checks.x.bad (see its log group above)" "$work/stdout" ||
+  fail "failed derivation not annotated by attribute"
+
+# NEGATIVE CONTROL: a malformed path (no whitespace, so it reaches the check) is never
+# passed to nix: it falls back, and the build succeeds the old way.
+for bad in '/nix/store/x;id.drv' 'relative.drv' '/nix/store/short-x.drv'; do
+  drvrun ".#checks.x.a" "$bad"
+  [ "$rc" = 0 ] || fail "malformed $bad: rc=$rc"
+  [ ! -s "$work/nixlog" ] || fail "a malformed derivation reached nix build: $bad"
+  [ "$(wc -l <"$work/log" | tr -d ' ')" = 1 ] || fail "malformed $bad did not fall back"
+  grep -Fq "malformed derivation path" "$work/stdout" || fail "malformed $bad: silent"
+done
+# A count that does not match the attributes is a loud error, not a silent mispairing.
+drvrun ".#checks.x.a .#checks.x.b" "$d1"
+[ "$rc" = 1 ] || fail "mismatched DRV_PATHS count must fail (rc=$rc)"
+[ ! -s "$work/log" ] && [ ! -s "$work/nixlog" ] || fail "mismatched count built something"
+
+# The GC takes the .drv between the check and the build (nix build fails, and the drv is
+# no longer valid): not a build failure; the attribute is built the old way.
+mkdir -p "$work/vanish"
+cat >"$work/vanish/nix-store" <<STUB
+#!$(command -v bash)
+# valid on the first check, gone after the build ran
+if [ -e "$work/vanish/built" ]; then exit 1; fi
+exit 0
+STUB
+cat >"$work/vanish/nix" <<STUB
+#!$(command -v bash)
+echo "nix \$*" >>"\$STUB_NIX_LOG"
+: >"$work/vanish/built"
+exit 1
+STUB
+chmod +x "$work/vanish/nix-store" "$work/vanish/nix"
+: >"$work/log"
+: >"$work/nixlog"
+rc=0
+PATH="$work/vanish:$work/bin:$PATH" STUB_LOG="$work/log" STUB_NIX_LOG="$work/nixlog" GITHUB_OUTPUT="$work/out" \
+  FLAKE_ATTR=".#checks.x.a" DRV_PATHS="$d1" bash "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
+[ "$rc" = 0 ] || fail "GC mid-build must fall back, not fail (rc=$rc): $(cat "$work/stdout")"
+[ "$(wc -l <"$work/log" | tr -d ' ')" = 1 ] || fail "GC mid-build did not fall back to nix-fast-build"
+[ "$(cat "$work/out")" = "built=.#checks.x.a" ] || fail "GC fallback built output: $(cat "$work/out")"
+# A real build failure with the drv still valid stays a failure (no retry through eval).
+drvrun ".#checks.x.bad" "$d3"
+[ "$rc" = 1 ] && [ ! -s "$work/log" ] || fail "a failing valid drv must fail without evaluating (rc=$rc)"
+
+# nix-fast-build absent from PATH: resolved ONCE for all fallbacks, not per attribute.
+mkdir -p "$work/nobin"
+cat >"$work/nobin/nix" <<STUB
+#!$(command -v bash)
+echo "nix \$*" >>"\$STUB_NIX_LOG"
+if [ "\$1 \$2" = "build --no-link" ]; then
+  mkdir -p "$work/ffb/bin"
+  cp "$work/bin/nix-fast-build" "$work/ffb/bin/nix-fast-build"
+  echo "$work/ffb"
+fi
+STUB
+chmod +x "$work/nobin/nix"
+ln -sf "$(command -v bash)" "$work/nobin/bash"
+for c in dirname cat mkdir cp head wc tr ls timeout; do ln -sf "$(command -v $c)" "$work/nobin/$c" 2>/dev/null || true; done
+: >"$work/log"
+: >"$work/nixlog"
+rc=0
+env -i PATH="$work/nobin" HOME="$work" STUB_LOG="$work/log" STUB_NIX_LOG="$work/nixlog" GITHUB_OUTPUT="$work/out" \
+  FLAKE_ATTR=".#checks.x.a .#checks.x.b .#checks.x.c" "$(command -v bash)" "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
+[ "$rc" = 0 ] || fail "absent nix-fast-build: rc=$rc $(cat "$work/stdout")"
+[ "$(grep -c 'nixpkgs#nix-fast-build' "$work/nixlog")" = 1 ] || fail "nix-fast-build resolved more than once: $(cat "$work/nixlog")"
+[ "$(wc -l <"$work/log" | tr -d ' ')" = 3 ] || fail "three fallbacks must run three builds"
+
+# Warm-store runner: the derivation build roots its outputs in the job dir like the old path.
+CI_GCROOTS_JOB_DIR="$gc" drvrun ".#checks.x.a .#checks.x.b" "$d1 $d2"
+[ "$rc" = 0 ] || fail "gcroots drv rc=$rc"
+[ "$(grep -o -- "--out-link $gc/result-[0-9]*" "$work/nixlog" | sort -u | wc -l | tr -d ' ')" = 2 ] ||
+  fail "drv builds need distinct out-links in the job dir: $(cat "$work/nixlog")"
+
+# sector7#577's rule: a daemon store with no host-visible root for the outputs never gets
+# an unrooted build of detect's drv; the old path (which warns) is used.
+NIX_REMOTE=daemon drvrun ".#checks.x.a" "$d1"
+[ "$rc" = 0 ] && [ ! -s "$work/nixlog" ] || fail "daemon store without a job dir must not nix build the drv (rc=$rc)"
+grep -Fq "no host-visible root" "$work/stdout" || fail "daemon store without a job dir: silent"
+
 echo "test-build-attrs: ok"

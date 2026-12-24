@@ -57,4 +57,18 @@ out=$(WARM_GATE=packages.seed \
 [ "$(jq -r 'map(.store_path) | all(type == "string" and startswith("/nix/store/"))' <<<"$matrix")" = true ] ||
   fail "every include entry must carry its out path as store_path (got $(jq -c 'map(.store_path)' <<<"$matrix"))"
 
+# lever 2 (seven#1682): build jobs build detect's derivations, so the .drv rides the
+# matrix. A stage that drops it silently sends every build job back to evaluating.
+[ "$(jq -r 'map(.drv_path) | all(type == "string" and startswith("/nix/store/") and endswith(".drv"))' <<<"$matrix")" = true ] ||
+  fail "every include entry must carry its derivation as drv_path (got $(jq -c 'map(.drv_path)' <<<"$matrix"))"
+[ "$(jq -r '.[] | select(.name == "changed") | .drv_path' <<<"$matrix")" = "/nix/store/d3-changed.drv" ] ||
+  fail "drv_path must be the entry's own derivation"
+kept_drv=$(BASE_OUTS=$base bash "$here/affected-filter.sh" <<<"$matrix" 2>/dev/null)
+[ "$(jq -r '.[0].drv_path' <<<"$kept_drv")" = "/nix/store/d3-changed.drv" ] ||
+  fail "the affected filter must not drop drv_path"
+# An evaluation without a drvPath (an old nix-eval-jobs) yields no drv_path key, not null.
+none=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<'{"attr":"checks.a","outputs":{"out":"/nix/store/q-a"},"cacheStatus":"notBuilt","meta":{}}' |
+  jq -c -f "$include_jq")
+[ "$(jq -r '.[0] | has("drv_path")' <<<"$none")" = false ] || fail "no drvPath must leave drv_path absent: $none"
+
 echo "pipeline: all tests passed"

@@ -73,7 +73,19 @@ nix_eval_args=(
 lowprio=()
 command -v nice >/dev/null 2>&1 && lowprio+=(nice -n 19)
 command -v ionice >/dev/null 2>&1 && lowprio+=(ionice -c2 -n7)
-"${lowprio[@]}" nix run github:nix-community/nix-eval-jobs/v2.36.0 "${nix_eval_args[@]}" -- --flake . --check-cache-status --meta --workers 1 --max-memory-size 3072 --select "(${select_expr}) \"${system}\"" >"$tmp_all"
+# Root every derivation detect evaluates for the life of the run (seven#1682, ADR 079
+# Decision 4). Build jobs build these .drv paths instead of evaluating the flake again,
+# and goyle's timer GC must not collect them between detect and build, or during this
+# evaluation (garden#3925). run-gcroots.sh holds the convention, shared with
+# sector7#577: host-visible /nix/var/ci-gcroots on a daemon store, and a refusal when
+# there is none. The gate job drops the directory (nix.yml).
+run_gcroots="$(bash "${GITHUB_ACTION_PATH}/run-gcroots.sh")"
+gcroots_args=()
+if [ -n "$run_gcroots" ]; then
+  gcroots_args=(--gc-roots-dir "$run_gcroots")
+  echo "Rooting this run's derivations in $run_gcroots" >&2
+fi
+"${lowprio[@]}" nix run github:nix-community/nix-eval-jobs/v2.36.0 "${nix_eval_args[@]}" -- --flake . --check-cache-status --meta --workers 1 --max-memory-size 3072 "${gcroots_args[@]}" --select "(${select_expr}) \"${system}\"" >"$tmp_all"
 
 # Transform nix-eval-jobs output to matrix format
 echo "Processing nix-eval-jobs output..." >&2

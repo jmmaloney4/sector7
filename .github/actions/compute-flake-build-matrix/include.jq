@@ -1,7 +1,7 @@
 # Build the matrix include array from the annotated outputs (main.sh's first jq).
 # Input : array of {attr, category, system, name, flake_attr, cached, is_image, ci_skip, runner}
 # Output: uncached buildable outputs, plus images, as {category, system, name, flake_attr,
-#         store_path} (+ is_image) and, only when `meta.ci.runner` is set, `runs_on`: the runner
+#         store_path} (+ drv_path, + is_image) and, only when `meta.ci.runner` is set, `runs_on`: the runner
 #         labels as a JSON array string, ready for `fromJson` in nix.yml.
 #
 # meta.ci.runner is a string (one label -> [s]) or a non-empty list of non-empty
@@ -25,6 +25,10 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
        store_path: (if (.store_path | type) == "string" and .store_path != ""
                     then .store_path
                     else error("\(.attr): missing store_path") end)}
+      # The derivation, so a build job builds it instead of evaluating the flake again
+      # (ADR 079 Decision 4). Absent when nix-eval-jobs gave none: the build job then
+      # falls back to evaluating.
+      + (if (.drv_path | type) == "string" and .drv_path != "" then {drv_path} else {} end)
       + (if .is_image then {is_image: .is_image} else {} end)
       + (if .runs_on != null then {runs_on: .runs_on} else {} end))
 # One job per out path (zeus#7194). Two attrs can name the same derivation (zeus's
