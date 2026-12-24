@@ -54,7 +54,13 @@ run_niks3() {
 }
 
 echo "Realizing flake output for niks3 push: $flake_attr"
-nix build "$flake_attr" --no-link --print-out-paths -L |
+# sector7#576: root the output until the push ends; the host GC otherwise deletes it
+# mid-upload (the root must be host-visible, see push-nix-image/main.sh).
+link_args=(--no-link)
+if [ -n "${CI_GCROOTS_JOB_DIR:-}" ] && [ -d "$CI_GCROOTS_JOB_DIR" ]; then
+  link_args=(--out-link "$CI_GCROOTS_JOB_DIR/niks3-push")
+fi
+nix build "$flake_attr" "${link_args[@]}" --print-out-paths -L |
   run_niks3 push --stdin \
     --server-url "$endpoint" \
     --auth-token-path "$token_path" \
