@@ -140,7 +140,7 @@ for attr in "${attrs[@]}"; do
     echo "Building via nix-fast-build: $attr"
     fast_build_cmd
     rc=0
-    "${limit[@]}" "${fb[@]}" --skip-cached --no-nom -j 1 "${link_args[@]}" --flake "$attr" || rc=$?
+    "${limit[@]}" "${fb[@]}" --skip-cached --no-nom -j 1 --eval-workers 1 --eval-max-memory-size 3072 "${link_args[@]}" --flake "$attr" || rc=$?
   fi
   took=$((SECONDS - start))
   echo "::endgroup::"

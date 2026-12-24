@@ -262,4 +262,11 @@ NIX_REMOTE=daemon drvrun ".#checks.x.a" "$d1"
 [ "$rc" = 0 ] && [ ! -s "$work/nixlog" ] || fail "daemon store without a job dir must not nix build the drv (rc=$rc)"
 grep -Fq "no host-visible root" "$work/stdout" || fail "daemon store without a job dir: silent"
 
+# nix-fast-build defaults --eval-workers to the CPU count (80 on goyle) and nix-eval-jobs
+# before v2.35 starts every worker, each loading the flake root, for ONE attribute
+# (seven#1682). Every attribute is evaluated by one worker, capped in memory like detect's.
+run ".#checks.x.a .#checks.x.b"
+[ "$(grep -c -- '--eval-workers 1 --eval-max-memory-size 3072' "$work/log.args")" = 2 ] ||
+  fail "nix-fast-build must run with one eval worker: $(cat "$work/log.args")"
+
 echo "test-build-attrs: ok"
