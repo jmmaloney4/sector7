@@ -29,8 +29,10 @@ fi
 
 workdir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 token_dir="$(mktemp -d "${workdir}/niks3-push-XXXXXX")"
+niks3_root=""
 cleanup() {
   rm -rf "$token_dir"
+  if [ -n "$niks3_root" ]; then rm -rf -- "$niks3_root"; fi
 }
 trap cleanup EXIT
 
@@ -58,7 +60,12 @@ echo "Realizing flake output for niks3 push: $flake_attr"
 # mid-upload (the root must be host-visible, see push-nix-image/main.sh).
 link_args=(--no-link)
 if [ -n "${CI_GCROOTS_JOB_DIR:-}" ] && [ -d "$CI_GCROOTS_JOB_DIR" ]; then
-  link_args=(--out-link "$CI_GCROOTS_JOB_DIR/niks3-push")
+  niks3_root="$(mktemp -d "${CI_GCROOTS_JOB_DIR}/niks3-push-XXXXXX")"
+  link_args=(--out-link "${niks3_root}/out")
+elif [ "${NIX_REMOTE:-}" = daemon ]; then
+  # Refuse rather than push on an unrooted path: that is the failure being fixed.
+  echo "❌ NIX_REMOTE=daemon but CI_GCROOTS_JOB_DIR is missing or not a directory: the host GC can delete the output mid-upload (sector7#576)." >&2
+  exit 1
 fi
 nix build "$flake_attr" "${link_args[@]}" --print-out-paths -L |
   run_niks3 push --stdin \
