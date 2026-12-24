@@ -75,17 +75,13 @@ command -v nice >/dev/null 2>&1 && lowprio+=(nice -n 19)
 command -v ionice >/dev/null 2>&1 && lowprio+=(ionice -c2 -n7)
 # Root every derivation detect evaluates for the life of the run (seven#1682, ADR 079
 # Decision 4). Build jobs build these .drv paths instead of evaluating the flake again,
-# and goyle's timer GC must not collect them between detect and build. Only on a
-# warm-store runner: its daemon is the host's and /nix/var/ci-gcroots is the same path
-# in the pod and on the host (zeus#6712). Anywhere else the build jobs find the .drv
-# missing from their store and fall back to evaluating. nix.yml's gate job drops the
-# directory; the age prune in nix-build-attr-v2 and seven's tmpfiles rule are the
-# fallback for a run that never reaches it.
+# and goyle's timer GC must not collect them between detect and build, or during this
+# evaluation (garden#3925). run-gcroots.sh holds the convention, shared with
+# sector7#577: host-visible /nix/var/ci-gcroots on a daemon store, and a refusal when
+# there is none. The gate job drops the directory (nix.yml).
+run_gcroots="$(bash "${GITHUB_ACTION_PATH}/run-gcroots.sh")"
 gcroots_args=()
-gcroots_base=/nix/var/ci-gcroots
-if [ "${NIX_REMOTE:-}" = daemon ] && [ -d "$gcroots_base" ] && [ -w "$gcroots_base" ]; then
-  run_gcroots="$gcroots_base/run-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}"
-  mkdir -p "$run_gcroots"
+if [ -n "$run_gcroots" ]; then
   gcroots_args=(--gc-roots-dir "$run_gcroots")
   echo "Rooting this run's derivations in $run_gcroots" >&2
 fi

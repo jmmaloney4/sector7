@@ -449,9 +449,24 @@ jobs:
     timeout-minutes: ${{ inputs.gate-timeout-minutes }}
     # The verdict needs no Nix and no build capacity, only a runner. On the heavy pool
     # it queued 55 min behind builds after every build had passed (sector7 run
-    # 47388944401), so a run's verdict arrived last or never; it goes with detect.
+    # 47388944401), so a run's verdict arrived last or never; it goes with the other
+    # priority jobs (detect has had its own lane, detect-runs-on, since seven#1682).
     runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
     steps:
+      # Every job that builds detect's derivations is done (this job needs them all), so
+      # drop the roots detect made for the run (compute-flake-build-matrix/run-gcroots.sh,
+      # seven#1682). First and `always()`, with no checkout: a failed checkout must not
+      # leave them. Hygiene, not the check: a failed delete must not fail the gate; the
+      # one-day age prune in nix-build-attr-v2 collects what this misses (a gate on a
+      # host other than detect's, once crabbe takes warm work, finds nothing here).
+      - name: Drop this run's derivation GC roots
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          for d in "${CI_GCROOTS_BASE:-/nix/var/ci-gcroots}"/run-"${GITHUB_RUN_ID}"-*; do
+            [ -d "$d" ] && { rm -rf -- "$d" || echo "::warning title=GC roots not dropped::could not remove $d; it is aged out within a day"; }
+          done
+          exit 0
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
@@ -459,17 +474,6 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-      # Every job that builds detect's derivations is done (this job needs them all), so
-      # drop the roots detect made for the run (compute-flake-build-matrix/main.sh,
-      # seven#1682). Hygiene, not the check: a failed delete must not fail the gate;
-      # the one-day age prune in nix-build-attr-v2 collects what this misses.
-      - name: Drop this run's derivation GC roots
-        shell: bash
-        run: |
-          for d in /nix/var/ci-gcroots/run-"${GITHUB_RUN_ID}"-*; do
-            [ -d "$d" ] && { rm -rf -- "$d" || echo "::warning title=GC roots not dropped::could not remove $d; it is aged out within a day"; }
-          done
-          exit 0
       - name: Fail unless every nix job succeeded or was skipped and nothing was deferred
         env:
           NEEDS: ${{ toJSON(needs) }}
