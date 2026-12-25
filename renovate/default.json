@@ -11,8 +11,8 @@
 		":pinAllExceptPeerDependencies"
 	],
 	"schedule": ["before 4:00 am"],
-	"prHourlyLimit": 0,
-	"prConcurrentLimit": 0,
+	"prHourlyLimit": 2,
+	"prConcurrentLimit": 3,
 	"rebaseWhen": "conflicted",
 	"automergeType": "pr",
 	"automergeStrategy": "merge-commit",

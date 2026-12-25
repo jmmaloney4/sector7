@@ -33,8 +33,8 @@ Other contributors once CI is green:
 ## What does "rate-limited" mean on the dashboard?
 
 It means Renovate *wants* to open the PR but is holding it back to avoid flooding
-the repo — it's queued, not broken. With `prHourlyLimit`/`prConcurrentLimit` at
-`0` (unlimited) you should rarely see it now, but if you do, tick the checkbox to
+the repo — it's queued, not broken. With `prHourlyLimit: 2` and `prConcurrentLimit: 3` (the preset's caps since 2026-12-24) you will
+see it whenever more than three updates are due; tick the checkbox to
 force creation (see [workflows](./workflows.md#force-a-rate-limited-or-pending-pr-to-open-now)).
 
 Don't confuse the three dashboard sections:
@@ -49,7 +49,7 @@ Don't confuse the three dashboard sections:
 In Renovate, `0` is the sentinel for **unlimited**, not "none". Likewise
 `prConcurrentLimit: 0` = unlimited concurrent PRs. If you *delete* these keys you
 don't get unlimited — you get Renovate's built-in defaults (2/hour, 10
-concurrent). To actually throttle, set a positive integer.
+concurrent). The preset sets `2` and `3`; a repo that wants no cap sets `0`.
 
 ## Why does my Helm annotation not match?
 
