@@ -264,9 +264,14 @@ grep -Fq "no host-visible root" "$work/stdout" || fail "daemon store without a j
 
 # nix-fast-build defaults --eval-workers to the CPU count (80 on goyle) and nix-eval-jobs
 # before v2.35 starts every worker, each loading the flake root, for ONE attribute
-# (seven#1682). Every attribute is evaluated by one worker, capped in memory like detect's.
+# (seven#1682). Every attribute is evaluated by one worker. Its memory cap is above
+# detect's 3072 MiB: at the same cap, an output detect killed would be killed here too.
 run ".#checks.x.a .#checks.x.b"
-[ "$(grep -c -- '--eval-workers 1 --eval-max-memory-size 3072' "$work/log.args")" = 2 ] ||
+[ "$(grep -c -- '--eval-workers 1 --eval-max-memory-size 4096' "$work/log.args")" = 2 ] ||
   fail "nix-fast-build must run with one eval worker: $(cat "$work/log.args")"
+detect_cap=$(grep -oE -- '--max-memory-size [0-9]+' "$here/../compute-flake-build-matrix/main.sh" | tail -1 | tr -dc 0-9)
+fallback_cap=$(grep -oE -- '--eval-max-memory-size [0-9]+' "$work/log.args" | head -1 | tr -dc 0-9)
+[ -n "$detect_cap" ] && [ "$fallback_cap" -gt "$detect_cap" ] ||
+  fail "the fallback's eval cap ($fallback_cap) must exceed detect's ($detect_cap)"
 
 echo "test-build-attrs: ok"

@@ -140,7 +140,10 @@ for attr in "${attrs[@]}"; do
     echo "Building via nix-fast-build: $attr"
     fast_build_cmd
     rc=0
-    "${limit[@]}" "${fb[@]}" --skip-cached --no-nom -j 1 --eval-workers 1 --eval-max-memory-size 3072 "${link_args[@]}" --flake "$attr" || rc=$?
+    # One worker for one attribute. 4096 MiB, more than detect's 3072: an output detect
+    # could not evaluate lands here (sector7#588), and at detect's own cap it would only
+    # be killed again (seven's nixos-rke2-eval). Still under the runner's 5Gi cgroup.
+    "${limit[@]}" "${fb[@]}" --skip-cached --no-nom -j 1 --eval-workers 1 --eval-max-memory-size 4096 "${link_args[@]}" --flake "$attr" || rc=$?
   fi
   took=$((SECONDS - start))
   echo "::endgroup::"
