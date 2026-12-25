@@ -134,11 +134,13 @@ on:
         required: false
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Superseded runs are never canceled: GitHub keeps the running job plus only
-  # the newest pending one, so pushes coalesce and each finished run covers
-  # everything pushed so far. (Jack, 2026-11-09: canceling a running check
-  # when a new commit lands wasted more than it saved.)
-  cancel-in-progress: false
+  # On a pull request a newer push cancels the older run: its verdict is about a
+  # head nobody will merge (Jack, 2026-12-24, replacing his 2026-11-09 ruling for
+  # PRs). Every other event keeps waiting: GitHub holds the running job plus only
+  # the newest pending one, so main, tag and dispatch runs always finish.
+  # A caller that also triggers on `labeled` must not reach this workflow for
+  # labels it ignores, or the label event cancels the real run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   id-token: write
