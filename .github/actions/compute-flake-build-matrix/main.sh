@@ -93,6 +93,11 @@ all_outputs=$(nix -L run nixpkgs#jq -- -s -c --arg system "$system" -f "${GITHUB
 
 echo "All detected outputs: $all_outputs"
 
+# An output nix-eval-jobs could not evaluate stays in the matrix, as its own entry with no
+# derivation: its build job evaluates it again and fails if the error is real (sector7#588).
+# Say so here, one warning per output.
+nix -L run nixpkgs#jq -- -r -f "${GITHUB_ACTION_PATH}/unevaluated-warnings.jq" <<<"$all_outputs"
+
 # Build include array from only uncached, buildable outputs OR container images (which must be pushed regardless of cache)
 include_array=$(nix -L run nixpkgs#jq -- -c -f "${GITHUB_ACTION_PATH}/include.jq" <<<"$all_outputs")
 
@@ -133,7 +138,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
         ["| Category | System | Name | Attr | Store Path | Status |",
          "|---|---|---|---|---|---|"]
         + ( .
-            | map("| " + (if .is_image then "container-image" else .category end) + " | " + .system + " | **" + .name + "** | " + .flake_attr + " | `" + .store_path + "` | " + (if .ci_skip then "⏭️  skipped" elif .cached then "📦  cached" else "🏗️  build" end) + " |")
+            | map("| " + (if .is_image then "container-image" else .category end) + " | " + .system + " | **" + .name + "** | " + .flake_attr + " | `" + .store_path + "` | " + (if .ci_skip then "⏭️  skipped" elif .unevaluated then "⚠️  not evaluated; its job evaluates it" elif .cached then "📦  cached" else "🏗️  build" end) + " |")
           )
         | .[]
       ' <<<"$all_outputs"
