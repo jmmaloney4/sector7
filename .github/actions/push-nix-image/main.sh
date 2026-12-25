@@ -103,15 +103,29 @@ fi
 # and upload ("readlink /nix/store/...", zeus R24). A root under the pod's tmp is a dangling
 # symlink to the HOST daemon (zeus#6712), so the root goes in seven's host-visible
 # ci-gcroots directory; with an own store a local directory is a real root.
+#
+# A store this process does not own is any NIX_REMOTE other than empty or `local`: `daemon`
+# is what nix-setup sets, but `unix://...` and `ssh-ng://...` put the collector just as far
+# away, and reading them as an own store would root silently under the pod's /tmp.
+#
+# The root directory is removed on every exit (the trap above), so a failed push drops it
+# too. A job that is killed never reaches the trap, so the shared base is swept of such
+# directories before a new one is made: only ours (`*-push-image-*`, the name #583's NixImage
+# push also uses), and only those older than ${STALE_ROOT_MIN} minutes. That is a day, far
+# above the longest job (GitHub's cap is 6 h), so a running job's root is never selected; the
+# host's own tmpfiles age is the backstop for anything this misses.
 gcroots_base="${CI_GCROOTS_BASE:-/nix/var/ci-gcroots}"
-if [ -n "${CI_GCROOTS_JOB_DIR:-}" ] && [ -d "$CI_GCROOTS_JOB_DIR" ]; then
+STALE_ROOT_MIN="${STALE_ROOT_MIN:-1440}"
+if [ -n "${CI_GCROOTS_JOB_DIR:-}" ] && [ -d "$CI_GCROOTS_JOB_DIR" ] && [ -w "$CI_GCROOTS_JOB_DIR" ]; then
   rootdir="$(mktemp -d "${CI_GCROOTS_JOB_DIR}/push-image-XXXXXX")"
-elif [ "${NIX_REMOTE:-}" = daemon ]; then
+elif [ -n "${NIX_REMOTE:-}" ] && [ "${NIX_REMOTE}" != local ]; then
   if [ -d "$gcroots_base" ] && [ -w "$gcroots_base" ]; then
+    find "$gcroots_base" -mindepth 1 -maxdepth 1 -type d -name '*-push-image-*' -mmin "+${STALE_ROOT_MIN}" \
+      -exec rm -rf -- {} + 2>/dev/null || true
     rootdir="$(mktemp -d "${gcroots_base}/${GITHUB_RUN_ID:-0}-push-image-XXXXXX")"
   else
     # Refuse rather than push on an unrooted path: that is the failure being fixed.
-    echo "❌ NIX_REMOTE=daemon but ${gcroots_base} is missing or not writable: the host GC can delete the image mid-push (sector7#576)." >&2
+    echo "❌ NIX_REMOTE=${NIX_REMOTE} but ${gcroots_base} is missing or not writable: the host GC can delete the image mid-push (sector7#576)." >&2
     exit 1
   fi
 else
