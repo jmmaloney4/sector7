@@ -24,8 +24,8 @@ The base every consumer inherits.
 | `extends`                   | `config:best-practices`, `:semanticCommits`, `helpers:pinGitHubActionDigestsToSemver`, `:enableVulnerabilityAlertsWithLabel(security)`, `:pinAllExceptPeerDependencies` | Renovate's recommended baseline + semantic commit messages + digest-pin GitHub Actions to a semver comment + vuln alerts + pin all deps except peer deps.      |
 | `timezone`                  | `America/Chicago`                                                                                                                                                       | Anchors every `schedule` window.                                                                                                                               |
 | `schedule`                  | `["before 4:00 am"]`                                                                                                                                                    | Global daily update window. See [Schedules](#schedules).                                                                                                       |
-| `prHourlyLimit`             | `0`                                                                                                                                                                     | No hourly cap. See [Automerge & rate limits](#automerge--rate-limits).                                                                                         |
-| `prConcurrentLimit`         | `0`                                                                                                                                                                     | No concurrent-PR cap.                                                                                                                                          |
+| `prHourlyLimit`             | `2`                                                                                                                                                                     | At most 2 new PRs an hour (2026-12-24: 8 garden PRs at once queued ~240 heavy CI jobs).                                                                        |
+| `prConcurrentLimit`         | `3`                                                                                                                                                                     | At most 3 open Renovate PRs at a time; the rest wait under Rate-Limited.                                                                                       |
 | `rebaseWhen`                | `conflicted`                                                                                                                                                            | Only rebase a branch when it actually conflicts (avoids churn).                                                                                                |
 | `automergeType`             | `pr`                                                                                                                                                                    | How a merge would happen if a consumer re-enabled automerge: Renovate merges the PR itself (not GitHub native auto-merge). Shared presets leave automerge off. |
 | `automergeStrategy`         | `merge`                                                                                                                                                                 | Merge commit, matching the house preference. Unused while automerge is off.                                                                                    |
@@ -96,11 +96,13 @@ If a consumer does re-enable automerge, `automergeType: "pr"` +
 own runs, and only once the branch is **fully green**. See
 [faq → Why didn't my automerge PR merge?](./faq.md#why-didnt-my-automerge-pr-merge).
 
-**Rate limits.** `prHourlyLimit: 0` and `prConcurrentLimit: 0` both mean
-**unlimited**. Note the trap: *deleting* these keys does **not** mean unlimited —
-Renovate would fall back to its built-in defaults (`2`/hour, `10` concurrent).
-`0` is the explicit "no limit" sentinel. To reintroduce throttling, set them to a
-positive integer.
+**Rate limits.** `prHourlyLimit: 2` and `prConcurrentLimit: 3`. They were `0`
+(unlimited) until 2026-12-24, when eight garden dependency PRs opened inside one
+hour and queued about 240 heavy CI jobs at once. `0` is the explicit "no limit"
+sentinel, and *deleting* the keys does not mean unlimited: Renovate would fall
+back to its built-in defaults (`2`/hour, `10` concurrent). A repo that needs
+more overrides them in its own config; the `schedule` (`before 4:00 am`
+America/Chicago) already keeps new PRs off-peak.
 
 ## Stability delay & digest pinning
 
@@ -202,7 +204,7 @@ inherited from a preset (Renovate merge precedence). Typical overrides:
   extends: ["github>jmmaloney4/sector7//renovate/all.json"],
   // run any time instead of only before 4am
   schedule: ["at any time"],
-  // re-introduce a concurrency cap for this repo
+  // raise this repo's concurrency cap above the preset's 3
   prConcurrentLimit: 5,
 }
 ```
