@@ -112,6 +112,15 @@ runs:
         extra-conf: |
           fsync-metadata = false
           fsync-store-paths = false
+        # A runner that carries its own nix-installer binary sets
+        # NIX_INSTALLER_LOCAL_ROOT to the directory holding
+        # `nix-installer-<arch>-<os>`; the action then runs it instead of
+        # downloading the ~80 MB installer inside its 10 s request timeout
+        # (which a slow node's egress cannot meet: seven#1930). Empty, as on
+        # every runner without the variable, means download as before. The
+        # input cannot be set through the runner's INPUT_LOCAL-ROOT: the runner
+        # overwrites INPUT_<NAME> for every declared input.
+        local-root: ${{ env.NIX_INSTALLER_LOCAL_ROOT }}
     - if: ${{ inputs.cache == 'true' && steps.host-daemon.outputs.present != 'true' }}
       uses: DeterminateSystems/flakehub-cache-action@77c6bddd7d747943530aaa578c57f233ee5d920e # main
       # TODO: Fix this
