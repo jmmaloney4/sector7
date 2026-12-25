@@ -115,6 +115,9 @@ fkept=$(BASE_OUTS=$fbase bash "$here/affected-filter.sh" <<<"$fmatrix" 2>/dev/nu
 [ "$(jq -r '[.[] | select(.name | startswith("bad-"))] | length' <<<"$fkept")" = 4 ] ||
   fail "the affected filter must keep failed outputs, also when the base failed too (got $(jq -c 'map(.name)' <<<"$fkept"))"
 rm -f "$fbase"
+# An error at the parent attribute (a perSystem throw) must name a real attribute, not "..system.".
+parent=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<'{"attr":"checks","error":"boom"}' | jq -c -f "$include_jq")
+[ "$(jq -r '.[0].flake_attr' <<<"$parent")" = ".#checks.x86_64-linux" ] || fail "a parent-attr error needs a well-formed flake_attr (got $parent)"
 # detect says so: one warning per failed output, naming it and why, on one line.
 warns=$(jq -r -f "$here/unevaluated-warnings.jq" <<<"$annotated")
 [ "$(grep -c '^::warning ' <<<"$warns")" = 4 ] || fail "one warning per failed output (got: $warns)"

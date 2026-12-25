@@ -20,8 +20,8 @@ map(select(type == "object" and .attr != null))
       attr: .attr,
       category: ($parts[0] // "unknown"),
       system:   $system,
-      name:     ($name // "default"),
-      flake_attr: (".#" + $parts[0] + "." + $system + "." + $name),
+      name:     (if $name == "" then "default" else $name end),
+      flake_attr: (".#" + $parts[0] + "." + $system + (if $name == "" then "" else "." + $name end)),
       cached: ((.cacheStatus == "cached") or (.cacheStatus == "local") or (.isCached == true)) and ($unevaluated | not),
       store_path: (if $unevaluated
                    then "unevaluated:.#" + $parts[0] + "." + $system + "." + ($parts[1:] | join("."))
