@@ -22,9 +22,9 @@ on:
         type: number
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Never cancel a running job when a newer commit queues (Jack, 2026-11-09);
-  # GitHub keeps the running job plus the newest pending one.
-  cancel-in-progress: false
+  # As in nix.yml: a newer push to a pull request cancels the older run; every
+  # other event waits (Jack, 2026-12-24).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   id-token: write
