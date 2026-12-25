@@ -71,4 +71,57 @@ none=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<'{"attr":"ch
   jq -c -f "$include_jq")
 [ "$(jq -r '.[0] | has("drv_path")' <<<"$none")" = false ] || fail "no drvPath must leave drv_path absent: $none"
 
+# sector7#588: an output detect could not evaluate (nix-eval-jobs prints {attr, error}: no
+# drvPath, no outputs, no cacheStatus) must neither merge with other failed outputs nor
+# vanish. include.jq keeps one job per store_path, and "unknown" was every failed
+# output's store_path, so N failed outputs became one job for the first and the rest rode
+# along as aliases, never built (seven: nixos-deploy-eval and nixos-rke2-eval, green
+# without them for two days).
+failed_evals=$(
+  cat <<'EOF'
+{"attr":"checks.bad-a","error":"evaluation exceeded the memory budget of 3072 MiB (workers * max-memory-size) even when run alone: checks.bad-a"}
+{"attr":"checks.bad-b","error":"error: r640-eval failed: goyle"}
+{"attr":"checks.bad-c","error":"killed"}
+{"attr":"packages.bad-d","error":"killed"}
+{"attr":"checks.twin-1","drvPath":"/nix/store/t-twin.drv","outputs":{"out":"/nix/store/ttt-twin"},"cacheStatus":"notBuilt","meta":{}}
+{"attr":"checks.twin-2","drvPath":"/nix/store/t-twin.drv","outputs":{"out":"/nix/store/ttt-twin"},"cacheStatus":"notBuilt","meta":{}}
+{"attr":"checks.fine","drvPath":"/nix/store/f-fine.drv","outputs":{"out":"/nix/store/fff-fine"},"cacheStatus":"notBuilt","meta":{}}
+EOF
+)
+annotated=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<"$failed_evals")
+fmatrix=$(jq -c -f "$include_jq" <<<"$annotated")
+# Four failed outputs give four build entries; the twin pair still dedupes to one; fine stays.
+[ "$(jq -r 'map(.name) | sort | join(",")' <<<"$fmatrix")" = "bad-a,bad-b,bad-c,bad-d,fine,twin-1" ] ||
+  fail "four failed outputs, one twin pair and one fine output must give six entries (got $(jq -c 'map(.name)' <<<"$fmatrix"))"
+[ "$(jq -r '[.[] | select(.aliases != null)] | map(.name) | join(",")' <<<"$fmatrix")" = "twin-1" ] ||
+  fail "only the real twins may carry aliases (got $(jq -c 'map({name, aliases})' <<<"$fmatrix"))"
+[ "$(jq -r '[.[] | select(.name | startswith("bad-"))] | map(.store_path) | unique | length' <<<"$fmatrix")" = 4 ] ||
+  fail "each failed output needs its own store_path"
+# They carry no derivation, so their build jobs evaluate (nix-fast-build, 4096 MiB cap).
+[ "$(jq -r '[.[] | select(.name | startswith("bad-")) | has("drv_path")] | any' <<<"$fmatrix")" = false ] ||
+  fail "a failed output has no drv_path"
+# A failed output never counts as cached, even if a stray cacheStatus rides along.
+errcached=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<'{"attr":"checks.weird","error":"boom","cacheStatus":"cached"}' | jq -c -f "$include_jq")
+[ "$(jq -r 'map(.name) | join(",")' <<<"$errcached")" = "weird" ] || fail "an output that errors must never be dropped as cached (got $errcached)"
+# Through batching, none is lost: every one is built.
+batched=$(BATCH_SIZE=2 bash "$here/batch-matrix.sh" <<<"$fmatrix")
+[ "$(jq -r '[.[].flake_attr | split(" ")[]] | map(select(contains("bad-"))) | length' <<<"$batched")" = 4 ] ||
+  fail "batching must keep all four failed outputs (got $(jq -c . <<<"$batched"))"
+# The affected filter keeps them whether the base has the output (null: it failed there
+# too) or lacks it entirely.
+fbase=$(mktemp)
+printf '%s' '{"checks.x86_64-linux.bad-a":null,"checks.x86_64-linux.bad-b":null}' >"$fbase"
+fkept=$(BASE_OUTS=$fbase bash "$here/affected-filter.sh" <<<"$fmatrix" 2>/dev/null)
+[ "$(jq -r '[.[] | select(.name | startswith("bad-"))] | length' <<<"$fkept")" = 4 ] ||
+  fail "the affected filter must keep failed outputs, also when the base failed too (got $(jq -c 'map(.name)' <<<"$fkept"))"
+rm -f "$fbase"
+# An error at the parent attribute (a perSystem throw) must name a real attribute, not "..system.".
+parent=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<'{"attr":"checks","error":"boom"}' | jq -c -f "$include_jq")
+[ "$(jq -r '.[0].flake_attr' <<<"$parent")" = ".#checks.x86_64-linux" ] || fail "a parent-attr error needs a well-formed flake_attr (got $parent)"
+# detect says so: one warning per failed output, naming it and why, on one line.
+warns=$(jq -r -f "$here/unevaluated-warnings.jq" <<<"$annotated")
+[ "$(grep -c '^::warning ' <<<"$warns")" = 4 ] || fail "one warning per failed output (got: $warns)"
+grep -Fq 'checks.bad-a' <<<"$warns" && grep -Fq 'memory budget' <<<"$warns" || fail "the warning names the output and the reason: $warns"
+[ "$(wc -l <<<"$warns")" = 4 ] || fail "each warning is a single line (got: $warns)"
+
 echo "pipeline: all tests passed"

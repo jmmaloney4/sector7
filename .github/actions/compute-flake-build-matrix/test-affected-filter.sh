@@ -44,4 +44,16 @@ got=$(filter "[$darwin]" '{"checks.x86_64-linux.same":"/nix/store/fff-same"}')
 got=$(filter "[]" '{}')
 [ "$got" = "" ] || fail "empty matrix stays empty (got '$got')"
 
+# sector7#588: an output detect could not evaluate carries a store_path of its own, never a
+# real out path, so no base value drops it: the base also failed (null), lacks it, or has
+# a path. A failed output must be built (its job evaluates it again) or it is skipped
+# by omission.
+unev='{"category":"checks","system":"x86_64-linux","name":"unev","store_path":"unevaluated:.#checks.x86_64-linux.unev"}'
+got=$(filter "[$unev]" '{"checks.x86_64-linux.unev":null}')
+[ "$got" = "unev" ] || fail "an unevaluated output must survive when the base is also unevaluated (got '$got')"
+got=$(filter "[$unev]" '{}')
+[ "$got" = "unev" ] || fail "an unevaluated output must survive when the base lacks it (got '$got')"
+got=$(filter "[$unev]" '{"checks.x86_64-linux.unev":"/nix/store/aaa-unev"}')
+[ "$got" = "unev" ] || fail "an unevaluated output must survive when the base has a path (got '$got')"
+
 echo "affected-filter: all tests passed"
