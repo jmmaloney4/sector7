@@ -269,7 +269,7 @@ grep -Fq "no host-visible root" "$work/stdout" || fail "daemon store without a j
 run ".#checks.x.a .#checks.x.b"
 [ "$(grep -c -- '--eval-workers 1 --eval-max-memory-size 4096' "$work/log.args")" = 2 ] ||
   fail "nix-fast-build must run with one eval worker: $(cat "$work/log.args")"
-detect_cap=$(grep -oE -- '--max-memory-size [0-9]+' "$here/../compute-flake-build-matrix/main.sh" | tail -1 | tr -dc 0-9)
+detect_cap=$(grep -oE -- '--max-memory-size [0-9]+' "${MATRIX_ACTION:-$here/../compute-flake-build-matrix}/main.sh" | tail -1 | tr -dc 0-9)
 fallback_cap=$(grep -oE -- '--eval-max-memory-size [0-9]+' "$work/log.args" | head -1 | tr -dc 0-9)
 [ -n "$detect_cap" ] && [ "$fallback_cap" -gt "$detect_cap" ] ||
   fail "the fallback's eval cap ($fallback_cap) must exceed detect's ($detect_cap)"
