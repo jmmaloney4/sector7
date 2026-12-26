@@ -75,6 +75,11 @@ on:
         required: false
         default: ''
         type: string
+      gate-runs-on:
+        description: 'Runner label(s) for the final `nix gate` verdict job only (same format as runs-on). Default: a light runner. The verdict needs no Nix and no build capacity, only a runner (it reads the needs of the jobs above and decides), and it runs `if: always()`, so when a newer push cancels a run the gate of the old run must still run before the concurrency group frees the new one (sector7#604: on a heavy pool that wait blocked the successor behind builds). Empty falls back to priority-runs-on, then runs-on.'
+        required: false
+        default: '["self-hosted","light"]'
+        type: string
       warm-gate:
         description: 'A "<category>.<name>" target the base branch warms into the binary cache with nix-warm.yml (e.g. packages.rust-test-deps). When it is uncached here and the base commit is still warming the same out path, detect fails fast and names the warm run instead of building it cold (zeus#6731). A PR that changes the target gets a different out path and builds it. Needs warm-base-sha and `statuses: read`.'
         required: false
@@ -180,7 +185,7 @@ jobs:
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@66bb3f7b6a7d31d798c6b871931b4b5030d18310 # main
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@4e67aded9d04ca50fa10d0338d29c674711fa270 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -297,7 +302,7 @@ jobs:
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@66bb3f7b6a7d31d798c6b871931b4b5030d18310 # main
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@4e67aded9d04ca50fa10d0338d29c674711fa270 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -341,7 +346,7 @@ jobs:
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@66bb3f7b6a7d31d798c6b871931b4b5030d18310 # main
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@4e67aded9d04ca50fa10d0338d29c674711fa270 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -367,7 +372,7 @@ jobs:
     # what `./` resolves to in a workflow called from another repo, so this
     # one is pinned by SHA: it lags this file by one commit until Renovate
     # bumps it (zeus#5442).
-    uses: jmmaloney4/sector7/.github/workflows/push-nix-image.yml@66bb3f7b6a7d31d798c6b871931b4b5030d18310 # main
+    uses: jmmaloney4/sector7/.github/workflows/push-nix-image.yml@4e67aded9d04ca50fa10d0338d29c674711fa270 # main
     with:
       runs-on: ${{ inputs.runs-on }}
       package-name: ${{ matrix.package-name }}
@@ -409,7 +414,7 @@ jobs:
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@66bb3f7b6a7d31d798c6b871931b4b5030d18310 # main
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@4e67aded9d04ca50fa10d0338d29c674711fa270 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -446,21 +451,32 @@ jobs:
     # still fails here because `detect` is in `needs`. It also fails when detect
     # deferred targets over GitHub's matrix limit: those were never built.
     name: '✅ nix gate'
+    # `always()` and NOT `!cancelled()`, on purpose: a required check that is skipped
+    # counts as passed, so a gate skipped on a canceled current head would turn that
+    # head green. A canceled run's gate still runs and fails (a canceled need is not
+    # success); `gate-runs-on` keeps that run from holding up its successor (#604).
     if: ${{ always() }}
     needs: [detect, build-first, build, build-and-push-images, publish-listed-images]
     timeout-minutes: ${{ inputs.gate-timeout-minutes }}
-    # The verdict needs no Nix and no build capacity, only a runner. On the heavy pool
-    # it queued 55 min behind builds after every build had passed (sector7 run
-    # 47388944401), so a run's verdict arrived last or never; it goes with the other
-    # priority jobs (detect has had its own lane, detect-runs-on, since seven#1682).
-    runs-on: ${{ startsWith((inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.priority-runs-on || inputs.runs-on)) || (inputs.priority-runs-on || inputs.runs-on) }}
+    # The verdict needs no Nix and no build capacity, only a runner (`jq` and bash, from
+    # the runner image). On the heavy pool it queued 55 min behind builds after every
+    # build had passed (sector7 run 47388944401), and with `if: always()` it also runs
+    # for a run a newer push canceled, which held that push's run back in the
+    # concurrency group until a heavy slot freed (seven runs 51904081427 and
+    # 51904910227, sector7#604). So it has its own lane, `gate-runs-on`, a light runner
+    # by default; empty falls back to the priority lane, then to runs-on.
+    runs-on: ${{ startsWith((inputs.gate-runs-on || inputs.priority-runs-on || inputs.runs-on), '[') && fromJson((inputs.gate-runs-on || inputs.priority-runs-on || inputs.runs-on)) || (inputs.gate-runs-on || inputs.priority-runs-on || inputs.runs-on) }}
     steps:
       # Every job that builds detect's derivations is done (this job needs them all), so
       # drop the roots detect made for the run (compute-flake-build-matrix/run-gcroots.sh,
       # seven#1682). First and `always()`, with no checkout: a failed checkout must not
-      # leave them. Hygiene, not the check: a failed delete must not fail the gate; the
-      # one-day age prune in nix-build-attr-v2 collects what this misses (a gate on a
-      # host other than detect's, once crabbe takes warm work, finds nothing here).
+      # leave them. Hygiene, not the check: a failed delete must not fail the gate. On the
+      # default light gate runner (its own pod, no warm store) this finds nothing and
+      # exits 0: the roots live on the host that ran detect, and seven's ci-warm-store
+      # ages `<ci-gcroots>` out daily with a systemd-tmpfiles `e`/`d ... 1d` rule on
+      # BOTH CI hosts (goyle and crabbe both enable ci-warm-store with its own CI
+      # store, modules/nixos/ci-warm-store.nix tmpfiles rules; sector7#597). A caller
+      # that sets gate-runs-on to a warm-store runner gets the prompt delete as before.
       - name: Drop this run's derivation GC roots
         if: ${{ always() }}
         shell: bash
@@ -472,7 +488,7 @@ jobs:
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@66bb3f7b6a7d31d798c6b871931b4b5030d18310 # main
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@4e67aded9d04ca50fa10d0338d29c674711fa270 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
