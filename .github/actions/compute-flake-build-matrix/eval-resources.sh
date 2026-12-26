@@ -54,9 +54,9 @@ if [ -z "$cpus" ]; then
   fi
 fi
 
-# Derived values.
+# Workers: the pinned input, else derived from the limit (1 with no readable limit).
 workers=1
-memory=$FALLBACK_MEMORY_MIB
+usable=""
 if [ -n "$limit_mib" ]; then
   usable=$((limit_mib - RESERVE_MIB))
   fit=$((usable / FALLBACK_MEMORY_MIB))
@@ -65,13 +65,16 @@ if [ -n "$limit_mib" ]; then
   [ "$workers" -le "$MAX_AUTO_WORKERS" ] || workers=$MAX_AUTO_WORKERS
   [ "$workers" -le "$cpus" ] || workers=$cpus
   [ "$workers" -ge 1 ] || workers=1
-  # Spend what is left on the per-worker budget; never below the old 3072.
+fi
+[ -z "$workers_in" ] || workers=$workers_in
+
+# Budget: the pinned input, else what is usable split across the FINAL worker count (a pinned
+# worker count changes the split); never below the old 3072.
+memory=$FALLBACK_MEMORY_MIB
+if [ -n "$usable" ]; then
   memory=$((usable / workers))
   [ "$memory" -ge "$FALLBACK_MEMORY_MIB" ] || memory=$FALLBACK_MEMORY_MIB
 fi
-
-# Explicit inputs win over derived values.
-[ -z "$workers_in" ] || workers=$workers_in
 [ -z "$memory_in" ] || memory=$memory_in
 
 echo "$workers $memory"

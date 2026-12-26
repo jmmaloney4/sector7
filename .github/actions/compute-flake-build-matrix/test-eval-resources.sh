@@ -35,7 +35,8 @@ expect "64Gi pod is capped" "2 31744" "$(resolve $((64 * GIB)) 8)"
 expect "one CPU pod keeps one worker" "1 8192" "$(resolve $((10 * GIB)) 1)"
 
 # Explicit inputs win over the derived values, each independently.
-expect "workers input" "4 4096" "$(resolve $((10 * GIB)) 8 4)"
+expect "workers input splits the budget" "4 3072" "$(resolve $((10 * GIB)) 8 4)"
+expect "one pinned worker gets the whole usable budget" "1 8192" "$(resolve $((10 * GIB)) 8 1)"
 expect "memory input" "2 6144" "$(resolve $((10 * GIB)) 8 "" 6144)"
 expect "both inputs, no limit" "3 5000" "$(resolve - 8 3 5000)"
 

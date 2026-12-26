@@ -28,6 +28,14 @@
 # file  : $GITHUB_STEP_SUMMARY gains a result table when there is more than one attr
 # exit  : 0 when every attribute built, 1 otherwise
 set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# The eval budget of the nix-fast-build fallback: one worker with the pod to itself. An output
+# detect could not evaluate lands here (sector7#588), and at detect's own per-worker cap it
+# would only be killed again, so the fallback gets everything detect's formula leaves usable
+# for ONE worker (eval-resources.sh: the cgroup limit less a reserve), never less than 4096.
+read -r _ fallback_eval_mib < <(INPUT_EVAL_WORKERS=1 INPUT_EVAL_MAX_MEMORY_MIB='' bash "$here/../compute-flake-build-matrix/eval-resources.sh")
+[ "$fallback_eval_mib" -ge 4096 ] || fallback_eval_mib=4096
 
 # -d '': split on any whitespace, newlines included (read stops at NUL, which never comes).
 read -r -d '' -a attrs <<<"${FLAKE_ATTR:-}" || true
@@ -140,10 +148,8 @@ for attr in "${attrs[@]}"; do
     echo "Building via nix-fast-build: $attr"
     fast_build_cmd
     rc=0
-    # One worker for one attribute. 4096 MiB, more than detect's 3072: an output detect
-    # could not evaluate lands here (sector7#588), and at detect's own cap it would only
-    # be killed again (seven's nixos-rke2-eval). Still under the runner's 5Gi cgroup.
-    "${limit[@]}" "${fb[@]}" --skip-cached --no-nom -j 1 --eval-workers 1 --eval-max-memory-size 4096 "${link_args[@]}" --flake "$attr" || rc=$?
+    # One worker for one attribute, with the budget computed above (see there).
+    "${limit[@]}" "${fb[@]}" --skip-cached --no-nom -j 1 --eval-workers 1 --eval-max-memory-size "$fallback_eval_mib" "${link_args[@]}" --flake "$attr" || rc=$?
   fi
   took=$((SECONDS - start))
   echo "::endgroup::"

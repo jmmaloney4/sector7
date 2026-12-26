@@ -26,13 +26,14 @@ STUB
 } >"$work/bin/nix-fast-build"
 chmod +x "$work/bin/nix-fast-build"
 
+printf '%s\n' $((5 * 1024 * 1024 * 1024)) >"$work/memory.max" # the 5Gi heavy runner pod
 run() {
   : >"$work/out"
   : >"$work/summary"
   : >"$work/log"
   : >"$work/log.args"
   rc=0
-  PATH="$work/bin:$PATH" STUB_LOG="$work/log" GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY="$work/summary" \
+  PATH="$work/bin:$PATH" STUB_LOG="$work/log" EVAL_CGROUP_MEMORY_MAX_FILE="$work/memory.max" EVAL_CPU_COUNT=8 GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY="$work/summary" \
     FLAKE_ATTR="$1" bash "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
 }
 
@@ -264,14 +265,28 @@ grep -Fq "no host-visible root" "$work/stdout" || fail "daemon store without a j
 
 # nix-fast-build defaults --eval-workers to the CPU count (80 on goyle) and nix-eval-jobs
 # before v2.35 starts every worker, each loading the flake root, for ONE attribute
-# (seven#1682). Every attribute is evaluated by one worker. Its memory cap is above
-# detect's 3072 MiB: at the same cap, an output detect killed would be killed here too.
-run ".#checks.x.a .#checks.x.b"
-[ "$(grep -c -- '--eval-workers 1 --eval-max-memory-size 4096' "$work/log.args")" = 2 ] ||
-  fail "nix-fast-build must run with one eval worker: $(cat "$work/log.args")"
-detect_cap=$(grep -oE -- '--max-memory-size [0-9]+' "${MATRIX_ACTION:-$here/../compute-flake-build-matrix}/main.sh" | tail -1 | tr -dc 0-9)
-fallback_cap=$(grep -oE -- '--eval-max-memory-size [0-9]+' "$work/log.args" | head -1 | tr -dc 0-9)
-[ -n "$detect_cap" ] && [ "$fallback_cap" -gt "$detect_cap" ] ||
-  fail "the fallback's eval cap ($fallback_cap) must exceed detect's ($detect_cap)"
+# (seven#1682). Every attribute is evaluated by one worker. Its memory cap must be at least
+# detect's per-worker cap: at a smaller cap, an output detect killed would be killed here too.
+matrix_action="${MATRIX_ACTION:-$here/../compute-flake-build-matrix}"
+detect_cap() { # memory.max in bytes: detect's per-worker budget
+  printf '%s\n' "$1" >"$work/detect.max"
+  EVAL_CGROUP_MEMORY_MAX_FILE="$work/detect.max" EVAL_CPU_COUNT=8 INPUT_EVAL_WORKERS='' INPUT_EVAL_MAX_MEMORY_MIB='' \
+    bash "$matrix_action/eval-resources.sh" | cut -d' ' -f2
+}
+fallback_cap() { grep -oE -- '--eval-max-memory-size [0-9]+' "$work/log.args" | head -1 | tr -dc 0-9; }
+for gib in 5 10 16; do
+  bytes=$((gib * 1024 * 1024 * 1024))
+  printf '%s\n' "$bytes" >"$work/memory.max"
+  run ".#checks.x.a .#checks.x.b"
+  [ "$(grep -c -- '--eval-workers 1 ' "$work/log.args")" = 2 ] ||
+    fail "${gib}Gi: nix-fast-build must run with one eval worker: $(cat "$work/log.args")"
+  fb="$(fallback_cap)"
+  [ -n "$fb" ] && [ "$fb" -ge "$(detect_cap "$bytes")" ] ||
+    fail "${gib}Gi: the fallback's eval cap ($fb) must be at least detect's ($(detect_cap "$bytes"))"
+  case "$gib" in
+  5) [ "$fb" = 4096 ] || fail "5Gi pod: fallback cap $fb, expected the old 4096" ;;
+  10) [ "$fb" = 8192 ] || fail "10Gi pod: fallback cap $fb, expected 8192 (limit less 2 GiB)" ;;
+  esac
+done
 
 echo "test-build-attrs: ok"
