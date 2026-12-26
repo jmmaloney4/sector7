@@ -50,6 +50,10 @@ inputs:
     description: niks3 --max-concurrent-uploads for the incremental pusher (default 30).
     required: false
     default: '30'
+  host-daemon-cores:
+    description: 'The `cores` a runner that builds through the HOST Nix daemon sends it, so each build gets NIX_BUILD_CORES = this instead of the daemon''s whole CPU quota (room-of-requirement/seven#1992: a client''s default 0 made every CI build see 48 on crabbe and 64 on goyle). It is the daemon''s per-build share, quota / max-jobs, never this pod''s CPU limit: 8 = crabbe 48/6 and goyle 64/8 today; derive it per host if they ever differ. Ignored on a runner with its own Nix (no host daemon socket).'
+    required: false
+    default: '8'
 runs:
   using: composite
   steps:
@@ -64,6 +68,8 @@ runs:
     - name: Detect host Nix daemon
       id: host-daemon
       shell: bash
+      env:
+        HOST_DAEMON_CORES: ${{ inputs.host-daemon-cores }}
       run: |
         if [ -S /nix/var/nix/daemon-socket/socket ]; then
           echo "Host Nix daemon detected; using the host store, skipping in-pod install."
@@ -82,12 +88,9 @@ runs:
           # Append rather than assign so we don't clobber any NIX_CONFIG a
           # caller/earlier step already set (substituters, access-tokens, …);
           # the `extra-` prefix also merges with any base experimental-features.
-          {
-            echo "NIX_CONFIG<<__NIX_CONFIG_EOF__"
-            if [ -n "${NIX_CONFIG:-}" ]; then printf '%s\n' "$NIX_CONFIG"; fi
-            echo "extra-experimental-features = nix-command flakes"
-            echo "__NIX_CONFIG_EOF__"
-          } >> "$GITHUB_ENV"
+          # It also sends the daemon this client's `cores` (seven#1992): see
+          # host-daemon-nix-config.sh and the host-daemon-cores input.
+          bash "${{ github.action_path }}/host-daemon-nix-config.sh" >> "$GITHUB_ENV"
           # The node mounts /nix but not /run/current-system, so expose the host
           # store's Nix CLI via the NixOS *system* profile, which lives under
           # /nix (so it comes with the mount) and carries nix. NB: the *default*

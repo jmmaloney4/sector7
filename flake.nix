@@ -329,6 +329,8 @@
             bash -n "$ATTIC_ACTIONS_ROOT/push-attic-cache/main.sh"
             bash "$setup/test-supervise-attic-watch-store.sh"
             bash "$setup/test-resolve-attic-client.sh"
+            bash -n "$setup/host-daemon-nix-config.sh"
+            bash "$setup/test-host-daemon-nix-config.sh"
             bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-push-attic-cache.sh"
             bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-hung-daemon.sh"
             touch $out
