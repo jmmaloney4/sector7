@@ -34,7 +34,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # detect could not evaluate lands here (sector7#588), and at detect's own per-worker cap it
 # would only be killed again, so the fallback gets everything detect's formula leaves usable
 # for ONE worker (eval-resources.sh: the cgroup limit less a reserve), never less than 4096.
-read -r _ fallback_eval_mib < <(INPUT_EVAL_WORKERS=1 INPUT_EVAL_MAX_MEMORY_MIB='' bash "$here/../compute-flake-build-matrix/eval-resources.sh")
+# EVAL_RESOURCES_SH is for the test, whose copy of this directory has no sibling action.
+read -r _ fallback_eval_mib < <(INPUT_EVAL_WORKERS=1 INPUT_EVAL_MAX_MEMORY_MIB='' bash "${EVAL_RESOURCES_SH:-$here/../compute-flake-build-matrix/eval-resources.sh}")
 [ "$fallback_eval_mib" -ge 4096 ] || fallback_eval_mib=4096
 
 # -d '': split on any whitespace, newlines included (read stops at NUL, which never comes).

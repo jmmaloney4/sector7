@@ -26,7 +26,13 @@ STUB
 } >"$work/bin/nix-fast-build"
 chmod +x "$work/bin/nix-fast-build"
 
-printf '%s\n' $((5 * 1024 * 1024 * 1024)) >"$work/memory.max" # the 5Gi heavy runner pod
+# build-attrs.sh sizes the fallback's eval budget with the matrix action's eval-resources.sh. In the
+# flake check this directory is its own store path with no sibling action, so the script's path
+# is passed in (MATRIX_ACTION), and the pod's memory limit and CPU count are injected, never read
+# from the host: every invocation below, direct or through run(), sees the 5Gi heavy runner pod.
+export EVAL_RESOURCES_SH="${MATRIX_ACTION:-$here/../compute-flake-build-matrix}/eval-resources.sh"
+export EVAL_CGROUP_MEMORY_MAX_FILE="$work/memory.max" EVAL_CPU_COUNT=8
+printf '%s\n' $((5 * 1024 * 1024 * 1024)) >"$work/memory.max"
 run() {
   : >"$work/out"
   : >"$work/summary"
@@ -245,7 +251,7 @@ for c in dirname cat mkdir cp head wc tr ls timeout; do ln -sf "$(command -v $c)
 : >"$work/log"
 : >"$work/nixlog"
 rc=0
-env -i PATH="$work/nobin" HOME="$work" STUB_LOG="$work/log" STUB_NIX_LOG="$work/nixlog" GITHUB_OUTPUT="$work/out" \
+env -i PATH="$work/nobin" HOME="$work" EVAL_RESOURCES_SH="$EVAL_RESOURCES_SH" EVAL_CGROUP_MEMORY_MAX_FILE="$EVAL_CGROUP_MEMORY_MAX_FILE" EVAL_CPU_COUNT=8 STUB_LOG="$work/log" STUB_NIX_LOG="$work/nixlog" GITHUB_OUTPUT="$work/out" \
   FLAKE_ATTR=".#checks.x.a .#checks.x.b .#checks.x.c" "$(command -v bash)" "$here/build-attrs.sh" >"$work/stdout" 2>&1 || rc=$?
 [ "$rc" = 0 ] || fail "absent nix-fast-build: rc=$rc $(cat "$work/stdout")"
 [ "$(grep -c 'nixpkgs#nix-fast-build' "$work/nixlog")" = 1 ] || fail "nix-fast-build resolved more than once: $(cat "$work/nixlog")"
