@@ -18,12 +18,12 @@ inputs:
     required: false
     default: ci
   deadline-seconds:
-    description: Seconds the push may take after the outputs are realized, including waits for another job on the same host pushing the same path. On expiry the push stops, warns `Attic push timed out` and leaves the job green (zeus#7196).
+    description: Seconds the whole step may take (plus up to 10 s to stop it), covering getting the patched attic client, realizing the outputs, waits for another job on the same host pushing the same path, and the uploads. On expiry everything still running is stopped, the step warns `Attic push timed out` naming the phase, and the job stays green (zeus#7196, sector7#598).
     required: false
-    default: '1200'
+    default: '180'
 outputs:
   outcome:
-    description: "`pushed`, `timed-out`, `failed` (an output failed twice) or `skipped` (no token or no outputs). Push failures never fail the step; a realize failure does."
+    description: "`pushed`, `timed-out`, `failed` (an output failed twice, or no patched client could be had) or `skipped` (no token or no outputs). Push failures never fail the step; a realize failure does."
     value: ${{ steps.push.outputs.outcome }}
 runs:
   using: composite

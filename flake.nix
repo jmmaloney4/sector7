@@ -92,6 +92,21 @@
         pre-commit.settings.hooks.mypy.enable = lib.mkForce false;
         pre-commit.settings.hooks.tsc.enable = lib.mkForce false;
 
+        # The shared pre-push pytest hook runs `<package>/bin/pytest`, and its
+        # default package (python3-3.14.7) has no bin/pytest. sector7 has no
+        # Python tests either, so even a real pytest exits 5 ("no tests
+        # collected"). Give the hook a pytest that counts that as a pass
+        # (jmmaloney4/jackpkgs#575; remove once that is fixed).
+        jackpkgs.pre-commit.python.pytest.package = pkgs.writeShellScriptBin "pytest" ''
+          ${pkgs.python3.withPackages (ps: [ps.pytest])}/bin/pytest "$@"
+          rc=$?
+          if [ "$rc" -eq 5 ]; then
+            echo "pytest: no tests collected; sector7 has no Python tests (jmmaloney4/jackpkgs#575)"
+            exit 0
+          fi
+          exit "$rc"
+        '';
+
         checks.renovate-config = pkgs.runCommand "renovate-config" {} ''
           cd ${self.outPath}
           for config in ${lib.concatMapStringsSep " " lib.escapeShellArg renovateConfigPaths}; do
@@ -261,12 +276,49 @@
           patches = (old.patches or []) ++ [./patches/attic-bounded-nar-channel.patch];
         });
 
+        # resolve-attic-client.sh runs the client from the store path pinned in
+        # attic-client-store-paths, without evaluating this flake (sector7#598). The
+        # pin must be this system's package: a stale line would run an old client, a
+        # wrong one an unknown binary. A system with runners keeps its line.
+        checks.attic-client-pin = let
+          # Fields split on whitespace, as the resolver's `read` splits them;
+          # blank and `#` lines are skipped there too.
+          fields = l: lib.filter (x: builtins.isString x && x != "") (builtins.split "[[:space:]]+" l);
+          entries =
+            lib.filter (f: f != [] && !(lib.hasPrefix "#" (builtins.head f)))
+            (map fields (lib.splitString "\n" (builtins.readFile ./.github/actions/nix-setup/attic-client-store-paths)));
+          # A line the resolver would misread fails the check rather than being dropped.
+          malformed = lib.filter (f: builtins.length f != 2) entries;
+          pins = lib.listToAttrs (map (f: lib.nameValuePair (builtins.elemAt f 0) (builtins.elemAt f 1)) (lib.subtractLists malformed entries));
+          want = builtins.unsafeDiscardStringContext self'.packages.attic-client.outPath;
+          got = pins.${system} or null;
+          required = system == "x86_64-linux";
+          ok =
+            if got == null
+            then !required
+            else got == want;
+        in
+          # A failing build, not an eval `throw`: the matrix shows it as a red check.
+          pkgs.runCommand "attic-client-pin" {} (
+            if malformed != []
+            then ''
+              echo ".github/actions/nix-setup/attic-client-store-paths: lines must be '<system> <store path>'; got: ${lib.concatMapStringsSep " | " (lib.concatStringsSep " ") malformed}" >&2
+              exit 1
+            ''
+            else if ok
+            then "touch $out"
+            else ''
+              echo ".github/actions/nix-setup/attic-client-store-paths: ${system} pins ${toString got}, but packages.${system}.attic-client is ${want}. Set the line to '${system} ${want}' (nix eval --raw .#packages.${system}.attic-client.outPath)." >&2
+              exit 1
+            ''
+          );
+
         # attic client resolution (patched build) and watch-store memory cap + restart
         # (room-of-requirement/seven#378); push-attic-cache's deadline, typed outcome
         # and per-path host lock (cavinsresearch/zeus#7196).
         checks.gha-attic-watch-store =
           pkgs.runCommand "gha-attic-watch-store" {
-            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git pkgs.util-linux];
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git pkgs.util-linux pkgs.nix pkgs.python3];
             ATTIC_ACTIONS_ROOT = "${./.github/actions}";
           } ''
             set -euo pipefail
@@ -278,6 +330,7 @@
             bash "$setup/test-supervise-attic-watch-store.sh"
             bash "$setup/test-resolve-attic-client.sh"
             bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-push-attic-cache.sh"
+            bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-hung-daemon.sh"
             touch $out
           '';
 

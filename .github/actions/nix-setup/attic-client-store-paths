@@ -1,0 +1,8 @@
+# The patched attic client's store path, one `<system> <path>` line per system:
+# `packages.<system>.attic-client` of this flake. resolve-attic-client.sh runs
+# this path straight from a shared /nix when it is already there, without asking
+# the nix daemon or evaluating a flake (sector7#598). checks.attic-client-pin fails
+# when a line drifts from the package, so a bump of the patch or of nixpkgs must
+# regenerate it:
+#   nix eval --raw .#packages.<system>.attic-client.outPath
+x86_64-linux /nix/store/hf5l2lpdp50jpvnkvn1yrlwqyf0cygzp-attic-0-unstable-2026-07-06
