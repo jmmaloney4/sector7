@@ -16,7 +16,16 @@ def runs_on:
     else error("invalid meta.ci.runner (want a non-empty string or non-empty list of non-empty strings): \($r | tojson)")
     end;
 
-map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(.)"))})
+# meta.ci.gate is absent/null or the string "main" (a target only main's run builds; see
+# main-only-filter.sh). Anything else is an error naming the attr: a typo must neither
+# silently build nor silently drop. Checked on every output, cached or not.
+def gate:
+  . as $g
+  | if $g == null or $g == "main" then $g
+    else error("invalid meta.ci.gate (want \"main\"): \($g | tojson)") end;
+
+map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(.)")),
+                   gate: (try (.ci_gate | gate) catch error("\($e.attr): \(.)"))})
 | map(select(.ci_skip != true and (.cached == false or .is_image == true)))
 | map(select((.category | test("^(packages|checks)$")) or .is_image == true))
 # store_path is what affected-filter.sh and warm-gate.sh key on: an entry without one
@@ -30,7 +39,8 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
       # falls back to evaluating.
       + (if (.drv_path | type) == "string" and .drv_path != "" then {drv_path} else {} end)
       + (if .is_image then {is_image: .is_image} else {} end)
-      + (if .runs_on != null then {runs_on: .runs_on} else {} end))
+      + (if .runs_on != null then {runs_on: .runs_on} else {} end)
+      + (if .gate != null then {gate: .gate} else {} end))
 # One job per out path (zeus#7194). Two attrs can name the same derivation (zeus's
 # checks.docs-site is packages.docs-html); each became its own job, the two raced on
 # the host daemon's build lock, then pushed the same large path to attic at once
@@ -47,8 +57,10 @@ map(. as $e | . + {runs_on: (try (.runner | runs_on) catch error("\($e.attr): \(
          | (map(.value.runs_on | select(. != null)) | unique) as $hints
          | if ($hints | length) > 1
            then error("\(map(.value.flake_attr) | join(", ")) share \(.[0].value.store_path) but carry different meta.ci.runner hints: \($hints | map(tostring) | join(", "))")
-           else .[0] + {value: (.[0].value
+           else .[0] + {value: ((.[0].value | del(.gate))
                   + (if ($hints | length) == 1 then {runs_on: $hints[0]} else {} end)
+                  # main-only only when every twin is: an unmarked twin still needs the build
+                  + (if all(.[]; .value.gate == "main") then {gate: "main"} else {} end)
                   + (if length > 1 then {aliases: (.[1:] | map("\(.value.category).\(.value.name)"))} else {} end))}
            end)
   ) + map(select(.value.is_image == true))

@@ -124,4 +124,14 @@ warns=$(jq -r -f "$here/unevaluated-warnings.jq" <<<"$annotated")
 grep -Fq 'checks.bad-a' <<<"$warns" && grep -Fq 'memory budget' <<<"$warns" || fail "the warning names the output and the reason: $warns"
 [ "$(wc -l <<<"$warns")" = 4 ] || fail "each warning is a single line (got: $warns)"
 
+# leave-main-only, in its chain position (after the affected filter, before the warm gate):
+# a meta.ci.gate = "main" target must ride annotate -> include -> filter, and only when asked.
+gated=$(jq -s -c --arg system x86_64-linux -f "$here/annotate.jq" <<<'{"attr":"checks.gated","drvPath":"/nix/store/g.drv","outputs":{"out":"/nix/store/ggg-gated"},"cacheStatus":"notBuilt","meta":{"ci":{"gate":"main"}}}
+{"attr":"checks.plain","drvPath":"/nix/store/p.drv","outputs":{"out":"/nix/store/ppp-plain"},"cacheStatus":"notBuilt","meta":{}}' |
+  jq -c -f "$include_jq")
+[ "$(LEAVE_MAIN_ONLY=true bash "$here/main-only-filter.sh" <<<"$gated" 2>/dev/null | jq -r 'map(.name) | join(",")')" = "plain" ] ||
+  fail "leave-main-only must drop the gated target through the real chain"
+[ "$(LEAVE_MAIN_ONLY=false bash "$here/main-only-filter.sh" <<<"$gated" 2>/dev/null | jq -r 'map(.name) | sort | join(",")')" = "gated,plain" ] ||
+  fail "without leave-main-only the gated target must stay"
+
 echo "pipeline: all tests passed"

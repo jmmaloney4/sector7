@@ -95,6 +95,11 @@ on:
         required: false
         default: ''
         type: string
+      leave-main-only:
+        description: 'Drop targets whose meta.ci.gate is "main" from the build matrix and list them in the run summary as "left to main". Pass github.event_name == ''pull_request''; push and dispatch runs build them. Default false: every target builds.'
+        required: false
+        default: false
+        type: boolean
       warm-context:
         description: 'Commit-status context nix-warm.yml posts; must match its `status-context`.'
         required: false
@@ -229,13 +234,28 @@ jobs:
             fi
           fi
           echo "matrix_include=$(jq -c . <<<"$matrix")" >>"$GITHUB_OUTPUT"
+      # Leave the checks only main's run builds (meta.ci.gate = "main") to main on PR runs.
+      - name: main-only filter
+        id: mainonly
+        if: ${{ !inputs.images-only }}
+        shell: 'nix shell nixpkgs#jq -c bash {0}'
+        env:
+          LEAVE_MAIN_ONLY: ${{ inputs.leave-main-only }}
+          MATRIX: ${{ steps.affected.outputs.matrix_include }}
+        run: |
+          set -euo pipefail
+          actions=.sector7/.github/actions/compute-flake-build-matrix
+          list=$(mktemp)
+          matrix=$(bash "$actions/main-only-filter.sh" <<<"$MATRIX" 2>"$list")
+          if [ "$LEAVE_MAIN_ONLY" = true ]; then tee -a "$GITHUB_STEP_SUMMARY" <"$list"; fi
+          echo "matrix_include=$(jq -c . <<<"$matrix")" >>"$GITHUB_OUTPUT"
       # Fail fast rather than build what the base is warming right now (zeus#6731).
       - name: warm gate
         if: ${{ !inputs.images-only && inputs.warm-gate != '' && inputs.warm-base-sha != '' }}
         shell: 'nix shell nixpkgs#jq nixpkgs#curl -c bash {0}'
         env:
           WARM_GATE: ${{ inputs.warm-gate }}
-          MATRIX: ${{ steps.affected.outputs.matrix_include }}
+          MATRIX: ${{ steps.mainonly.outputs.matrix_include }}
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.warm-base-sha }}
           REPO: ${{ inputs.repository }}
@@ -264,7 +284,7 @@ jobs:
         run: |
           set -euo pipefail
           # images-only skipped the steps that compute it: an empty matrix.
-          matrix='${{ steps.affected.outputs.matrix_include || '[]' }}'
+          matrix='${{ steps.mainonly.outputs.matrix_include || '[]' }}'
           actions=.sector7/.github/actions/compute-flake-build-matrix
           bash "$actions/batch-matrix.sh" <<<"$matrix" | bash "$actions/split-matrix.sh" | tee -a "$GITHUB_OUTPUT"
       - name: listed images
