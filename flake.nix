@@ -360,6 +360,8 @@
             bash "$MATRIX_ACTION/test-mark-build-first.sh"
             bash "$MATRIX_ACTION/test-pipeline.sh"
             bash "$MATRIX_ACTION/test-run-gcroots.sh"
+            bash -n "$MATRIX_ACTION/eval-resources.sh"
+            bash "$MATRIX_ACTION/test-eval-resources.sh"
             bash -n "$MATRIX_ACTION/listed-images.sh"
             bash "$MATRIX_ACTION/test-listed-images.sh"
             bash "$BUILD_ACTION/test-build-attrs.sh"
