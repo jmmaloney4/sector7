@@ -38,6 +38,7 @@
 #   ATTIC_PATCHED_BUILD_TIMEOUT    seconds allowed for realising or building the
 #                                  patched client, all attempts together (default 1800)
 #   ATTIC_CLIENT_STORE_PATHS       the pin file (default: attic-client-store-paths here)
+# `resolve-attic-client.sh --system` prints the system name the pin file is read by.
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,9 +47,9 @@ timeout_s="${ATTIC_PATCHED_BUILD_TIMEOUT:-1800}"
 pins="${ATTIC_CLIENT_STORE_PATHS:-$here/attic-client-store-paths}"
 deadline=$((SECONDS + timeout_s))
 
-# The pinned store path for this host's nix system on stdout, or fail.
-pinned_path() {
-  local m s sys path rest
+# This host's nix system name (x86_64-linux, aarch64-darwin, ...) on stdout, or fail.
+host_system() {
+  local m s
   m="$(uname -m)"
   s="$(uname -s)"
   [ "$m" = arm64 ] && m=aarch64
@@ -57,9 +58,23 @@ pinned_path() {
   Darwin) s=darwin ;;
   *) return 1 ;;
   esac
+  printf '%s-%s\n' "$m" "$s"
+}
+
+# `--system`: print the name the pin file is looked up by, and exit. The tests
+# write their pin files with it, so the two cannot drift.
+if [ "${1:-}" = --system ]; then
+  host_system
+  exit
+fi
+
+# The pinned store path for this host's nix system on stdout, or fail.
+pinned_path() {
+  local want sys path rest
+  want="$(host_system)" || return 1
   [ -r "$pins" ] || return 1
-  while read -r sys path rest; do
-    if [ "$sys" = "$m-$s" ] && [ -n "$path" ]; then
+  while read -r sys path rest || [ -n "$sys" ]; do
+    if [ "$sys" = "$want" ] && [ -n "$path" ]; then
       printf '%s\n' "$path"
       return 0
     fi

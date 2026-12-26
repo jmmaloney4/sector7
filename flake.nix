@@ -281,12 +281,15 @@
         # pin must be this system's package: a stale line would run an old client, a
         # wrong one an unknown binary. A system with runners keeps its line.
         checks.attic-client-pin = let
-          lines = lib.filter (l: l != "" && !(lib.hasPrefix "#" l)) (lib.splitString "\n" (builtins.readFile ./.github/actions/nix-setup/attic-client-store-paths));
-          pins = lib.listToAttrs (map (l: let
-            f = lib.filter (x: x != "") (lib.splitString " " l);
-          in
-            lib.nameValuePair (builtins.elemAt f 0) (builtins.elemAt f 1))
-          lines);
+          # Fields split on whitespace, as the resolver's `read` splits them;
+          # blank and `#` lines are skipped there too.
+          fields = l: lib.filter (x: builtins.isString x && x != "") (builtins.split "[[:space:]]+" l);
+          entries =
+            lib.filter (f: f != [] && !(lib.hasPrefix "#" (builtins.head f)))
+            (map fields (lib.splitString "\n" (builtins.readFile ./.github/actions/nix-setup/attic-client-store-paths)));
+          # A line the resolver would misread fails the check rather than being dropped.
+          malformed = lib.filter (f: builtins.length f != 2) entries;
+          pins = lib.listToAttrs (map (f: lib.nameValuePair (builtins.elemAt f 0) (builtins.elemAt f 1)) (lib.subtractLists malformed entries));
           want = builtins.unsafeDiscardStringContext self'.packages.attic-client.outPath;
           got = pins.${system} or null;
           required = system == "x86_64-linux";
@@ -297,7 +300,12 @@
         in
           # A failing build, not an eval `throw`: the matrix shows it as a red check.
           pkgs.runCommand "attic-client-pin" {} (
-            if ok
+            if malformed != []
+            then ''
+              echo ".github/actions/nix-setup/attic-client-store-paths: lines must be '<system> <store path>'; got: ${lib.concatMapStringsSep " | " (lib.concatStringsSep " ") malformed}" >&2
+              exit 1
+            ''
+            else if ok
             then "touch $out"
             else ''
               echo ".github/actions/nix-setup/attic-client-store-paths: ${system} pins ${toString got}, but packages.${system}.attic-client is ${want}. Set the line to '${system} ${want}' (nix eval --raw .#packages.${system}.attic-client.outPath)." >&2

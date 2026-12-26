@@ -68,7 +68,9 @@ timeout 3 nix build --no-link --print-out-paths "path:$work/sector7#out" >/dev/n
 [ "$(accepts)" -ge 1 ] || fail "positive control: nix never reached the fake daemon"
 settle || fail "positive control: the timed-out nix still holds $(open_conns) connection(s)"
 
-sys="$(uname -m)-$(uname -s | tr '[:upper:]' '[:lower:]')"
+# The resolver's own name for this system (arm64 is aarch64), so the pins match.
+# This tree's resolver, also in the negative control (an older one lacks --system).
+sys="$(bash "$here/../nix-setup/resolve-attic-client.sh" --system)" || fail "resolve-attic-client.sh --system failed"
 mkdir -p "$work/store/fake-attic/bin"
 {
   printf '#!%s\n' "$BASH"

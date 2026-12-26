@@ -41,7 +41,13 @@ while True:
             sel.register(conn, selectors.EVENT_READ)
         else:
             conn = live[key.fd]
-            if not conn.recv(65536):  # never answers; only notices the client leaving
+            try:
+                gone = not conn.recv(
+                    65536
+                )  # never answers; only notices the client leaving
+            except OSError:  # a killed client can reset instead of closing
+                gone = True
+            if gone:
                 sel.unregister(conn)
                 del live[key.fd]
                 conn.close()

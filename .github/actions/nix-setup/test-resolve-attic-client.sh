@@ -56,7 +56,8 @@ rev="$(git -C "$work/sparse" rev-parse HEAD)"
 mkdir -p "$work/nothing"
 # Pin files: none, and this host's system pinned to a path the stub can realise.
 : >"$work/no-pins"
-sys="$(uname -m)-$(uname -s | tr '[:upper:]' '[:lower:]')"
+# The resolver's own name for this system (arm64 is aarch64), so the pins match.
+sys="$(bash "$resolver" --system)" || fail "resolve-attic-client.sh --system failed"
 printf '# comment\nother-system /nowhere\n%s %s\n' "$sys" "$work/pinned-attic" >"$work/pins"
 
 run() { # <root> <command...>: extra env as VAR=value before the command
@@ -86,6 +87,17 @@ for url in https://github.com/jmmaloney4/sector7.git git@github.com:jmmaloney4/s
   resolve "$work/sparse" FAKE_PATCHED=ok >/dev/null || fail "origin $url"
   grep -q "github:jmmaloney4/sector7/$rev#attic-client" "$work/calls" || fail "origin $url: $(cat "$work/calls")"
 done
+
+# --system names Apple Silicon as nix does (arm64 -> aarch64), as the pin lookup does.
+mkdir -p "$work/mac-bin"
+printf '#!%s\ncase "$1" in -m) echo arm64 ;; -s) echo Darwin ;; esac\n' "$BASH" >"$work/mac-bin/uname"
+chmod +x "$work/mac-bin/uname"
+[ "$(PATH="$work/mac-bin:$PATH" bash "$resolver" --system)" = aarch64-darwin ] || fail "--system on arm64 Darwin should be aarch64-darwin"
+printf 'aarch64-darwin %s\n' "$work/mac-attic" >"$work/mac-pins"
+mkdir -p "$work/mac-attic/bin"
+cp "$work/patched/bin/attic" "$work/mac-attic/bin/attic"
+[ "$(run "$work/sparse" PATH="$work/mac-bin:$work/bin:$PATH" ATTIC_CLIENT_STORE_PATHS="$work/mac-pins" bash "$resolver")" = "$work/mac-attic/bin/attic" ] ||
+  fail "an aarch64-darwin pin should be found on arm64 Darwin: $(cat "$work/stderr")"
 
 # Pinned and already in the store: returned as it is, no nix call at all.
 mkdir -p "$work/pinned-attic/bin"
