@@ -432,6 +432,26 @@
             touch $out
           '';
 
+        # The jobs that need no build capacity run on light runners (sector7#604): the
+        # nix gate (`gate-runs-on`) and the Pulumi drift-issues job
+        # (`drift-issues-runs-on`), and the gate stays `if: always()`.
+        checks.gha-gate-lane =
+          pkgs.runCommand "gha-gate-lane" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.gawk
+              pkgs.gnugrep
+              pkgs.python3
+            ];
+            GATE_LANE = "${./.github/workflows}";
+          } ''
+            set -euo pipefail
+            bash -n "$GATE_LANE/test-gate-lane.sh"
+            bash "$GATE_LANE/test-gate-lane.sh"
+            touch $out
+          '';
+
         # The `stacks` allow-list scopes the Pulumi matrix, and a filter that
         # names a missing stack or leaves no stack at all is refused.
         checks.gha-detect-pulumi-stacks =

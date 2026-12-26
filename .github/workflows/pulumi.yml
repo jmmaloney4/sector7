@@ -114,6 +114,11 @@ on:
         required: false
         default: 60
         type: number
+      drift-issues-runs-on:
+        description: 'Runner label(s) for the drift-issues job only (same format as runs-on). Default: a light runner; the job needs no Nix. Empty uses runs-on.'
+        required: false
+        default: '["self-hosted","light"]'
+        type: string
       drift-issues-timeout-minutes:
         description: 'Job timeout for drift-issues, in minutes. It makes a few REST calls; successful runs take under 1 min.'
         required: false
@@ -403,7 +408,10 @@ jobs:
     # Runs whether stacks passed or failed (a failed job is exactly what it
     # reports), but not when the run was canceled.
     if: ${{ !cancelled() && inputs.drift_issues && needs.detect-pulumi-stacks.result == 'success' }}
-    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJson(inputs.runs-on) || inputs.runs-on }}
+    # Reads the stack jobs' artifacts and edits issues with github-script: no Nix, no build
+    # capacity, so it takes a light runner by default instead of the stacks' heavy one
+    # (sector7#604); empty falls back to runs-on.
+    runs-on: ${{ startsWith((inputs.drift-issues-runs-on || inputs.runs-on), '[') && fromJson((inputs.drift-issues-runs-on || inputs.runs-on)) || (inputs.drift-issues-runs-on || inputs.runs-on) }}
     timeout-minutes: ${{ inputs.drift-issues-timeout-minutes }}
     # Two runs (a push and a schedule) must not edit the same issues at once.
     concurrency:
