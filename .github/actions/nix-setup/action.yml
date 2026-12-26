@@ -99,6 +99,15 @@ runs:
           echo "No host Nix daemon; will install Nix in-pod."
           echo "present=false" >> "$GITHUB_OUTPUT"
         fi
+    # The installer's local-root, read from the runner's own environment. A
+    # `${{ env.X }}` expression cannot see it: the `env` context holds only
+    # variables set by the workflow, job or step (and $GITHUB_ENV), not those the
+    # runner process inherits from its pod, so it was empty on every runner.
+    # The shell sees the real process environment; unset gives empty.
+    - id: installer-root
+      if: ${{ steps.host-daemon.outputs.present != 'true' }}
+      shell: bash
+      run: echo "root=${NIX_INSTALLER_LOCAL_ROOT:-}" >> "$GITHUB_OUTPUT"
     - if: ${{ steps.host-daemon.outputs.present != 'true' }}
       uses: DeterminateSystems/nix-installer-action@33c9ab3ef95cd57c164d9d6eb1f9a46338538d41 # main
       with:
@@ -113,14 +122,14 @@ runs:
           fsync-metadata = false
           fsync-store-paths = false
         # A runner that carries its own nix-installer binary sets
-        # NIX_INSTALLER_LOCAL_ROOT to the directory holding
+        # NIX_INSTALLER_LOCAL_ROOT in its environment to the directory holding
         # `nix-installer-<arch>-<os>`; the action then runs it instead of
         # downloading the ~80 MB installer inside its 10 s request timeout
         # (which a slow node's egress cannot meet: seven#1930). Empty, as on
         # every runner without the variable, means download as before. The
         # input cannot be set through the runner's INPUT_LOCAL-ROOT: the runner
         # overwrites INPUT_<NAME> for every declared input.
-        local-root: ${{ env.NIX_INSTALLER_LOCAL_ROOT }}
+        local-root: ${{ steps.installer-root.outputs.root }}
     - if: ${{ inputs.cache == 'true' && steps.host-daemon.outputs.present != 'true' }}
       uses: DeterminateSystems/flakehub-cache-action@77c6bddd7d747943530aaa578c57f233ee5d920e # main
       # TODO: Fix this
