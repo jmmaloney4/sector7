@@ -52,16 +52,19 @@ nix_eval_args=(
   --option extra-trusted-public-keys "$extra_trusted_public_keys_value"
 )
 
-# --max-memory-size bounds each eval worker's RSS; nix-eval-jobs recycles a
-# worker once it exceeds this (checked between attributes), reclaiming the
-# evaluator heap Nix never frees mid-run. Set to 3072 MiB -- below BOTH
-# nix-eval-jobs' 4 GiB default AND the warm-store runner's 5Gi cgroup limit
-# (garden#1047) -- so the worker recycles ~2 GiB under the limit, independent
-# of it. That headroom matters because the RSS check is only between
-# attributes, so a worker can spike during one heavy attribute; recycling early
-# keeps it under the cgroup OOM killer. (The 4 GiB default OOMed at the old 3Gi
-# limit, and even at 5Gi leaves only 1 GiB slack.) garden#1046; large flakes
-# like garden's 143 nodes are what hit this.
+# --max-memory-size is each eval worker's memory budget. Since nix-eval-jobs
+# v2.36 it is a HARD budget enforced DURING an attribute: a worker over it is
+# KILLED and its attribute retried alone on a fresh worker (work thrown away;
+# an attribute that does not fit even alone is given up on and evaluated again
+# later by its own build job). Before v2.36 the check ran only between
+# attributes and recycled the worker, so 3072 MiB was a safe recycle point under
+# the warm-store runner's 5Gi cgroup limit (garden#1046/#1047). Under the
+# kill semantics a budget that is too small is the failure: seven's heavy
+# nixos-*-eval checks never fit in 3072 MiB (sector7#589). So the budget and
+# the worker count come from the pod's cgroup limit minus a reserve for the
+# runner agent and nix (eval-resources.sh); 1 worker x 3072 MiB is the floor
+# for a 5Gi pod and for a pod with no readable limit. Callers can pin both with
+# the eval-workers and eval-max-memory-mib inputs.
 # Run the eval at the lowest CPU/IO priority so it can't starve the GitHub
 # runner agent. The agent (Runner.Listener) shares this pod's cgroup with the
 # eval; a heavy nix-eval-jobs run (garden: 143 nodes) can peg CPU + disk and
@@ -85,7 +88,11 @@ if [ -n "$run_gcroots" ]; then
   gcroots_args=(--gc-roots-dir "$run_gcroots")
   echo "Rooting this run's derivations in $run_gcroots" >&2
 fi
-"${lowprio[@]}" nix run github:nix-community/nix-eval-jobs/v2.36.0 "${nix_eval_args[@]}" -- --flake . --check-cache-status --meta --workers 1 --max-memory-size 3072 "${gcroots_args[@]}" --select "(${select_expr}) \"${system}\"" >"$tmp_all"
+# Workers and the per-worker budget come from the pod's cgroup limit unless the caller pinned
+# them (eval-workers / eval-max-memory-mib); eval-resources.sh holds the rule and its floor.
+read -r eval_workers eval_max_memory < <(bash "${GITHUB_ACTION_PATH}/eval-resources.sh")
+echo "nix-eval-jobs: --workers $eval_workers --max-memory-size $eval_max_memory" >&2
+"${lowprio[@]}" nix run github:nix-community/nix-eval-jobs/v2.36.0 "${nix_eval_args[@]}" -- --flake . --check-cache-status --meta --workers "$eval_workers" --max-memory-size "$eval_max_memory" "${gcroots_args[@]}" --select "(${select_expr}) \"${system}\"" >"$tmp_all"
 
 # Transform nix-eval-jobs output to matrix format
 echo "Processing nix-eval-jobs output..." >&2
