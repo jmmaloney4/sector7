@@ -92,6 +92,21 @@
         pre-commit.settings.hooks.mypy.enable = lib.mkForce false;
         pre-commit.settings.hooks.tsc.enable = lib.mkForce false;
 
+        # The shared pre-push pytest hook runs `<package>/bin/pytest`, and its
+        # default package (python3-3.14.7) has no bin/pytest. sector7 has no
+        # Python tests either, so even a real pytest exits 5 ("no tests
+        # collected"). Give the hook a pytest that counts that as a pass
+        # (jmmaloney4/jackpkgs#575; remove once that is fixed).
+        jackpkgs.pre-commit.python.pytest.package = pkgs.writeShellScriptBin "pytest" ''
+          ${pkgs.python3.withPackages (ps: [ps.pytest])}/bin/pytest "$@"
+          rc=$?
+          if [ "$rc" -eq 5 ]; then
+            echo "pytest: no tests collected; sector7 has no Python tests (jmmaloney4/jackpkgs#575)"
+            exit 0
+          fi
+          exit "$rc"
+        '';
+
         checks.renovate-config = pkgs.runCommand "renovate-config" {} ''
           cd ${self.outPath}
           for config in ${lib.concatMapStringsSep " " lib.escapeShellArg renovateConfigPaths}; do
