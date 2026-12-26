@@ -261,12 +261,41 @@
           patches = (old.patches or []) ++ [./patches/attic-bounded-nar-channel.patch];
         });
 
+        # resolve-attic-client.sh runs the client from the store path pinned in
+        # attic-client-store-paths, without evaluating this flake (sector7#598). The
+        # pin must be this system's package: a stale line would run an old client, a
+        # wrong one an unknown binary. A system with runners keeps its line.
+        checks.attic-client-pin = let
+          lines = lib.filter (l: l != "" && !(lib.hasPrefix "#" l)) (lib.splitString "\n" (builtins.readFile ./.github/actions/nix-setup/attic-client-store-paths));
+          pins = lib.listToAttrs (map (l: let
+            f = lib.filter (x: x != "") (lib.splitString " " l);
+          in
+            lib.nameValuePair (builtins.elemAt f 0) (builtins.elemAt f 1))
+          lines);
+          want = builtins.unsafeDiscardStringContext self'.packages.attic-client.outPath;
+          got = pins.${system} or null;
+          required = system == "x86_64-linux";
+          ok =
+            if got == null
+            then !required
+            else got == want;
+        in
+          # A failing build, not an eval `throw`: the matrix shows it as a red check.
+          pkgs.runCommand "attic-client-pin" {} (
+            if ok
+            then "touch $out"
+            else ''
+              echo ".github/actions/nix-setup/attic-client-store-paths: ${system} pins ${toString got}, but packages.${system}.attic-client is ${want}. Set the line to '${system} ${want}' (nix eval --raw .#packages.${system}.attic-client.outPath)." >&2
+              exit 1
+            ''
+          );
+
         # attic client resolution (patched build) and watch-store memory cap + restart
         # (room-of-requirement/seven#378); push-attic-cache's deadline, typed outcome
         # and per-path host lock (cavinsresearch/zeus#7196).
         checks.gha-attic-watch-store =
           pkgs.runCommand "gha-attic-watch-store" {
-            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git pkgs.util-linux];
+            nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.git pkgs.util-linux pkgs.nix pkgs.python3];
             ATTIC_ACTIONS_ROOT = "${./.github/actions}";
           } ''
             set -euo pipefail
@@ -278,6 +307,7 @@
             bash "$setup/test-supervise-attic-watch-store.sh"
             bash "$setup/test-resolve-attic-client.sh"
             bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-push-attic-cache.sh"
+            bash "$ATTIC_ACTIONS_ROOT/push-attic-cache/test-hung-daemon.sh"
             touch $out
           '';
 
