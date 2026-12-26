@@ -1,7 +1,7 @@
 # Annotate nix-eval-jobs output (main.sh's first jq; run with -s --arg system).
 # Input : the JSON lines nix-eval-jobs --check-cache-status --meta prints.
 # Output: [{attr, category, system, name, flake_attr, cached, store_path, drv_path, error,
-#           is_image, ci_skip, runner}], the input of include.jq. A file rather than inline in
+#           is_image, ci_skip, runner, ci_gate}], the input of include.jq. A file rather than inline in
 # main.sh so test-pipeline.sh runs the same program (sector7: store_path reach).
 #
 # An output nix-eval-jobs could not evaluate (a worker killed over --max-memory-size, an
@@ -34,6 +34,8 @@ map(select(type == "object" and .attr != null))
       is_image: (($parts[-1] // "") | endswith("-image")) // false,
       ci_skip: ((.meta.ci.skip? == true) // false),
       # not `// null`: that would turn a `false` hint into "unset" instead of an error
-      runner: ((.meta.ci? | if type == "object" and has("runner") then .runner else null end))
+      runner: ((.meta.ci? | if type == "object" and has("runner") then .runner else null end)),
+      # meta.ci.gate, validated in include.jq (null or "main")
+      ci_gate: ((.meta.ci? | if type == "object" and has("gate") then .gate else null end))
     }
   )

@@ -360,6 +360,7 @@
             bash "$MATRIX_ACTION/test-affected-filter.sh"
             bash "$MATRIX_ACTION/test-runner-hint.sh"
             bash "$MATRIX_ACTION/test-mark-build-first.sh"
+            bash "$MATRIX_ACTION/test-main-only-filter.sh"
             bash "$MATRIX_ACTION/test-pipeline.sh"
             bash "$MATRIX_ACTION/test-run-gcroots.sh"
             bash -n "$MATRIX_ACTION/eval-resources.sh"
