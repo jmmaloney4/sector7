@@ -1,0 +1,21 @@
+name: nested pins
+# Holds sector7's own nested pins to the code they call (sector7#602): see
+# .github/workflows/check-nested-pins.sh. It needs the full history, so it is its own job.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+permissions:
+  contents: read
+jobs:
+  nested-pins:
+    name: nested pins are current
+    runs-on: [self-hosted, light]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: bash .github/workflows/test-check-nested-pins.sh
+      - run: bash .github/workflows/check-nested-pins.sh

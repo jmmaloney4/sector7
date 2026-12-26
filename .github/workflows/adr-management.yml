@@ -83,10 +83,17 @@ jobs:
       - name: check out sector7 at this workflow's commit
         # The pin lags this file by one commit until Renovate bumps it, and the
         # action fails unless it matches the commit it checks out (zeus#7549).
-        uses: jmmaloney4/sector7/.github/actions/eager-checkout@cdd5c972d807a6589a7d49ff7ab505ffa762f1ca # main
+        uses: jmmaloney4/sector7/.github/actions/eager-checkout@66bb3f7b6a7d31d798c6b871931b4b5030d18310 # main
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
+          # eager-checkout lands only /.github/actions/ by default; the status-comment
+          # step below runs a script from this directory and its sibling, which must be on
+          # disk too (it was missing on every caller's run: sector7#602).
+          sparse-checkout: |
+            /.github/actions/
+            /.github/workflows/post-adr-status-comment.sh
+            /.github/workflows/post-adr-status-comment-body.sh
       - uses: ./.sector7/.github/actions/nix-setup
         with:
           runs-on: ${{ inputs.runs-on }}

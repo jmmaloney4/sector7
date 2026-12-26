@@ -407,6 +407,31 @@
             touch $out
           '';
 
+        # Nested pins (sector7#602): a workflow here that calls another workflow or
+        # action by commit runs that commit's code, so a pin older than a change to
+        # what it runs keeps the old behavior in every job it starts. The real check
+        # (check-nested-pins.sh, run with full history by nested-pins.yml) cannot run
+        # in a sandbox without history; this runs its tests against throwaway repos,
+        # negative controls included.
+        checks.gha-nested-pins =
+          pkgs.runCommand "gha-nested-pins" {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.findutils
+              pkgs.gawk
+              pkgs.gnugrep
+              pkgs.gnused
+              pkgs.git
+            ];
+            NESTED_PINS = "${./.github/workflows}";
+          } ''
+            set -euo pipefail
+            bash -n "$NESTED_PINS/check-nested-pins.sh"
+            bash "$NESTED_PINS/test-check-nested-pins.sh"
+            touch $out
+          '';
+
         # The `stacks` allow-list scopes the Pulumi matrix, and a filter that
         # names a missing stack or leaves no stack at all is refused.
         checks.gha-detect-pulumi-stacks =
