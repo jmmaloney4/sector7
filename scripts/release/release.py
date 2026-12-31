@@ -39,9 +39,7 @@ from typing import Protocol
 
 DEFAULT_CHECK = "nix / ✅ nix gate"
 VERSION_RE = re.compile(r"^v0\.([1-9]\d*)\.(0|[1-9]\d*)$", re.ASCII)
-HEADING_RE = re.compile(
-    r"^## \[(?P<name>[^\]]+)\](?: - (?P<date>\d{4}-\d{2}-\d{2}))?[ \t]*$"
-)
+HEADING_RE = re.compile(r"^## \[(?P<name>[^\]]+)\].*$")
 ORIGIN_RE = re.compile(r"github\.com[:/](?P<slug>[^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 
 
@@ -363,24 +361,25 @@ def prepare(
         ["git", "push", "-u", "origin", f"HEAD:refs/heads/{branch}"],
         apply,
     )
-    _action(
-        runner,
-        out,
-        [
-            "gh",
-            "pr",
-            "create",
-            "--base",
-            "main",
-            "--head",
-            branch,
-            "--title",
-            title,
-            "--body",
-            body,
-        ],
-        apply,
-    )
+    pr_args = [
+        "gh",
+        "pr",
+        "create",
+        "--base",
+        "main",
+        "--head",
+        branch,
+        "--title",
+        title,
+        "--body",
+        body,
+    ]
+    try:
+        _action(runner, out, pr_args, apply)
+    except Refusal as exc:
+        raise Refusal(
+            f"{exc}\nbranch {branch} is pushed; finish with:\n  {shlex.join(pr_args)}"
+        ) from None
 
 
 def publish(
@@ -417,22 +416,24 @@ def publish(
         apply,
     )
     _action(runner, out, ["git", "push", "origin", f"refs/tags/{version}"], apply)
-    _action(
-        runner,
-        out,
-        [
-            "gh",
-            "release",
-            "create",
-            version,
-            "--verify-tag",
-            "--title",
-            title,
-            "--notes",
-            notes,
-        ],
-        apply,
-    )
+    release_args = [
+        "gh",
+        "release",
+        "create",
+        version,
+        "--verify-tag",
+        "--title",
+        title,
+        "--notes",
+        notes,
+    ]
+    try:
+        _action(runner, out, release_args, apply)
+    except Refusal as exc:
+        raise Refusal(
+            f"{exc}\ntag {version} is pushed at {sha}; finish with:\n"
+            f"  {shlex.join(release_args)}"
+        ) from None
 
 
 def build_parser() -> argparse.ArgumentParser:

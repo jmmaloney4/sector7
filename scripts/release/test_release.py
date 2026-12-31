@@ -308,6 +308,18 @@ class PureTests(unittest.TestCase):
         with self.assertRaisesRegex(release.Refusal, "more than one"):
             release.move_unreleased(text, VERSION, DAY)
 
+    def test_move_unreleased_refuses_version_heading_with_link(self) -> None:
+        text = (
+            "# Changelog\n\n## [Unreleased]\n\n- New.\n\n"
+            "## [v0.1.0](https://example.com/compare)\n\n- Old.\n"
+        )
+        with self.assertRaisesRegex(release.Refusal, "already has"):
+            release.move_unreleased(text, VERSION, DAY)
+
+    def test_release_notes_accepts_version_heading_without_date(self) -> None:
+        text = "# Changelog\n\n## [Unreleased]\n\n## [v0.1.0]\n\n### Added\n\n- x\n"
+        self.assertEqual(release.release_notes(text, VERSION), "### Added\n\n- x")
+
     def test_move_unreleased_refuses_empty_file(self) -> None:
         with self.assertRaisesRegex(release.Refusal, "empty"):
             release.move_unreleased("", VERSION, DAY)
@@ -549,6 +561,14 @@ class PrepareBehaviorTests(ReleaseTestCase):
             "command failed", lambda: self.run_prepare(runner, apply=True)
         )
 
+    def test_pr_create_failure_prints_recovery_command(self) -> None:
+        runner = prepare_runner().on(["gh", "pr", "create"], (1, "", "network"))
+        with self.assertRaises(release.Refusal) as caught:
+            self.run_prepare(runner, apply=True)
+        message = str(caught.exception)
+        self.assertIn(f"branch {BRANCH} is pushed", message)
+        self.assertIn(f"gh pr create --base main --head {BRANCH}", message)
+
     def test_latest_ci_run_wins(self) -> None:
         runner = prepare_runner().on(
             ["gh", "api"],
@@ -782,6 +802,14 @@ class PublishBehaviorTests(ReleaseTestCase):
         self.assertRefused(
             "command failed", lambda: self.run_publish(runner, apply=True)
         )
+
+    def test_gh_release_create_failure_prints_recovery_command(self) -> None:
+        runner = publish_runner().on(["gh", "release", "create"], (1, "", "network"))
+        with self.assertRaises(release.Refusal) as caught:
+            self.run_publish(runner, apply=True)
+        message = str(caught.exception)
+        self.assertIn(f"tag {VERSION} is pushed at {MAIN_SHA}", message)
+        self.assertIn(f"gh release create {VERSION} --verify-tag", message)
 
 
 class MainTests(unittest.TestCase):
