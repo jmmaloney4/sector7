@@ -701,10 +701,8 @@ Reusable workflows pin nested `uses:` targets (for example `push-nix-image.yml` 
 
 For numbered `v0.N.P` cuts, **`scripts/release/release.py`** prepares the changelog pull request and publishes the annotated tag and GitHub release. Dry run is the default (no branches, commits, tags, or releases); pass **`--apply`** to execute.
 
-| Subcommand | Purpose |
-| ---------- | ------- |
-| `prepare --version v0.N.P [--date YYYY-MM-DD] [--check NAME] [--apply]` | Refuses unless the tree is clean at `origin/main`, the tag is absent locally and on origin, the check (default `nix / ✅ nix gate`) is green on HEAD, and `CHANGELOG.md` has non-empty `## [Unreleased]` with no `## [<version>]` yet. `--apply` creates branch `release-tool/<version>`, moves Unreleased under `## [<version>] - <date>`, commits, pushes, and opens the PR. |
-| `publish --version v0.N.P --commit SHA [--check NAME] [--apply]` | Refuses unless the tree is clean, `SHA` is a **merge commit** (two parents) on `origin/main` with the check green, the tag is absent, and `CHANGELOG.md` at `SHA` has empty Unreleased and a non-empty version section. `--apply` creates the annotated tag, pushes it, and creates the GitHub release from that section's notes. |
+- **`prepare --version v0.N.P [--date YYYY-MM-DD] [--check NAME] [--apply]`** — Refuses unless the tree is clean at `origin/main`, the tag is absent locally and on origin, the check (default `nix / ✅ nix gate`) is green on HEAD, and `CHANGELOG.md` has non-empty `## [Unreleased]` with no `## [<version>]` yet. `--apply` creates branch `release-tool/<version>`, moves Unreleased under `## [<version>] - <date>`, commits, pushes, and opens the PR.
+- **`publish --version v0.N.P --commit SHA [--check NAME] [--apply]`** — Refuses unless the tree is clean, `SHA` is a **merge commit** (two parents) on `origin/main` with the check green, the tag is absent, and `CHANGELOG.md` at `SHA` has empty Unreleased and a non-empty version section. `--apply` creates the annotated tag, pushes it, and creates the GitHub release from that section's notes.
 
 Exit codes: `0` ok, `1` refusal (message names the rule), `2` usage error. Each subprocess times out after 60 seconds. Validated by flake check **`checks.release-tool`**.
 
