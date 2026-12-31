@@ -33,7 +33,7 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -448,7 +448,9 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument("--check", default=DEFAULT_CHECK)
         cmd.add_argument("--apply", action="store_true")
         if name == "prepare":
-            cmd.add_argument("--date", default=date.today().isoformat())
+            cmd.add_argument(
+                "--date", default=datetime.now(tz=timezone.utc).date().isoformat()
+            )
         else:
             cmd.add_argument("--commit", required=True)
     return parser

@@ -8,8 +8,9 @@ import io
 import json
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, cast
+from typing import cast
 
 import release
 
@@ -260,16 +261,14 @@ class PureTests(unittest.TestCase):
             "v0.1.x",
             "v0.1.01",
         ]:
-            with self.subTest(bad=bad):
-                with self.assertRaises(release.Refusal):
-                    release.validate_version(bad)
+            with self.subTest(bad=bad), self.assertRaises(release.Refusal):
+                release.validate_version(bad)
 
     def test_validate_date(self) -> None:
         self.assertEqual(release.validate_date("2027-01-04"), "2027-01-04")
         for bad in ["2027-1-4", "20270104", "2027-02-30", "Jan 4", ""]:
-            with self.subTest(bad=bad):
-                with self.assertRaises(release.Refusal):
-                    release.validate_date(bad)
+            with self.subTest(bad=bad), self.assertRaises(release.Refusal):
+                release.validate_date(bad)
 
     def test_release_title(self) -> None:
         self.assertEqual(release.release_title("v0.1.0"), "Release 1")
@@ -737,9 +736,7 @@ class PublishBehaviorTests(ReleaseTestCase):
         order = [
             runner.commands().index("git fetch origin main"),
             runner.commands().index(
-                " ".join(
-                    ["git", "tag", "-a", VERSION, "-m", "Release 1 (v0.1.0)", MAIN_SHA]
-                )
+                f"git tag -a {VERSION} -m Release 1 ({VERSION}) {MAIN_SHA}"
             ),
             runner.commands().index(f"git push origin refs/tags/{VERSION}"),
         ]
@@ -778,9 +775,11 @@ class MainTests(unittest.TestCase):
         self.assertIn("release: refused:", stderr.getvalue())
 
     def test_usage_error_exits_2(self) -> None:
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit) as caught:
-                release.main(["publish", "--version", VERSION], runner=FakeRunner())
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            release.main(["publish", "--version", VERSION], runner=FakeRunner())
         self.assertEqual(caught.exception.code, 2)
 
 
