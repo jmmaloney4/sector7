@@ -443,6 +443,24 @@ class PrepareRefusalTests(ReleaseTestCase):
             "cannot parse a GitHub repository", lambda: self.run_prepare(runner)
         )
 
+    def test_refuses_unparseable_origin_without_leaking_credentials(self) -> None:
+        urls = [
+            "https://user:secret-token@github.example.com/org/repo.git",
+            "user:secret-token@github.example.com:org/repo.git",
+        ]
+        for url in urls:
+            with self.subTest(url=url):
+                runner = prepare_runner().on(
+                    ["git", "remote", "get-url", "origin"], (0, url + "\n", "")
+                )
+                with self.assertRaises(release.Refusal) as caught:
+                    self.run_prepare(runner)
+                message = str(caught.exception)
+                self.assertIn("cannot parse a GitHub repository", message)
+                self.assertIn("github.example.com", message)
+                self.assertNotIn("secret-token", message)
+                self.assertNotIn("user:", message)
+
     def test_refuses_missing_ci_check(self) -> None:
         runner = prepare_runner().on(["gh", "api"], ci_page([ci_run(name="other")]))
         self.assertRefused("is missing", lambda: self.run_prepare(runner))

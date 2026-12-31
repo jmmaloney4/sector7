@@ -173,6 +173,12 @@ def release_notes(text: str, version: str) -> str:
     return "\n".join(body).strip()
 
 
+def _redact_url(url: str) -> str:
+    """Strip credentials from a URL before printing it in an error."""
+    url = re.sub(r"(://)[^/\s]+@", r"\1***@", url)
+    return re.sub(r"^[^/\s]+@", "***@", url)
+
+
 def repo_slug(runner: CommandRunner) -> str:
     result = runner.run(["git", "remote", "get-url", "origin"])
     if result.code != 0:
@@ -180,7 +186,9 @@ def repo_slug(runner: CommandRunner) -> str:
     url = result.out.strip()
     match = ORIGIN_RE.search(url)
     if match is None:
-        raise Refusal(f"cannot parse a GitHub repository from origin URL {url!r}")
+        raise Refusal(
+            f"cannot parse a GitHub repository from origin URL {_redact_url(url)!r}"
+        )
     return match.group("slug")
 
 
