@@ -565,6 +565,24 @@ class PrepareBehaviorTests(ReleaseTestCase):
         )
         self.run_prepare(runner)
 
+    def test_latest_queued_ci_run_with_null_timestamps_refuses(self) -> None:
+        queued = {
+            **ci_run(status="queued", conclusion=None, run_id=2),
+            "started_at": None,
+        }
+        runner = prepare_runner().on(
+            ["gh", "api"],
+            ci_page(
+                [
+                    ci_run(
+                        run_id=1, conclusion="success", stamp="2026-12-30T09:00:00Z"
+                    ),
+                    queued,
+                ]
+            ),
+        )
+        self.assertRefused("queued, not completed", lambda: self.run_prepare(runner))
+
     def test_latest_failed_ci_run_refuses(self) -> None:
         runner = prepare_runner().on(
             ["gh", "api"],

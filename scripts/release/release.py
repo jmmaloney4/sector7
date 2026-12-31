@@ -258,13 +258,9 @@ def check_ci(runner: CommandRunner, slug: str, commit: str, name: str) -> None:
     matches = [run for run in runs if run.get("name") == name]
     if not matches:
         raise Refusal(f"CI check {name!r} is missing on {commit}")
-    latest = max(
-        matches,
-        key=lambda run: (
-            run.get("completed_at") or run.get("started_at") or "",
-            run.get("id", 0),
-        ),
-    )
+    # Check-run ids are monotonic, and a queued rerun can report null
+    # timestamps; ordering by time would let an older completed run win.
+    latest = max(matches, key=lambda run: run.get("id", 0))
     status = latest.get("status") or "unknown"
     if status != "completed":
         raise Refusal(f"CI check {name!r} on {commit} is {status}, not completed")
