@@ -265,6 +265,18 @@
             touch $out
           '';
 
+        # The release tool's refusal rules: a unittest suite against a canned
+        # git/gh runner, with no repository or network needed.
+        checks.release-tool =
+          pkgs.runCommand "release-tool" {
+            nativeBuildInputs = [pkgs.python3];
+            RELEASE_DIR = "${./scripts/release}";
+          } ''
+            set -euo pipefail
+            python3 "$RELEASE_DIR/test_release.py"
+            touch $out
+          '';
+
         # The attic client with a bounded NAR channel (upstream zhaofengli/attic#362,
         # open; same problem as #233). Stock attic hands every NAR from the Nix
         # serializer to the upload through an unbounded channel, so RSS grows with
