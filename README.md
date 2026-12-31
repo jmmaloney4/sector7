@@ -6,7 +6,7 @@ Reusable GitHub Actions workflows, composite actions, and development environmen
 
 User-facing docs live in [`docs/`](docs/README.md) (one directory per system).
 
-- **[GitHub Actions Workflows](docs/actions/README.md)** - Reusable workflows for Rust, Nix, Pulumi, and Claude AI
+- **[GitHub Actions Workflows](docs/actions/README.md)** - Reusable workflows for Rust, Nix, Pulumi, and Claude AI (includes [nested pin checks and the release tool](docs/actions/README.md#sector7-repo-maintenance))
 - **[Pulumi Components](docs/pulumi/README.md)** - `@jmmaloney4/sector7` package with reusable Pulumi components
 - **[Renovate Presets](docs/renovate/README.md)** - Composable Renovate configurations for dependency management
 - **[Quarto Site Toolchain](docs/quarto/README.md)** - Quarto static-site builds deployed to Cloudflare Pages
