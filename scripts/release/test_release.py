@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -16,6 +17,7 @@ import release
 
 MAIN_SHA = "a" * 40
 HEAD_SHA = "b" * 40
+PARENT_SHA = "c" * 40
 VERSION = "v0.1.0"
 DAY = "2027-01-04"
 BRANCH = "release-tool/v0.1.0"
@@ -171,6 +173,10 @@ def publish_runner() -> FakeRunner:
                 (0, MAIN_SHA + "\n", ""),
             ),
             (["git", "merge-base", "--is-ancestor", MAIN_SHA, MAIN_SHA], (0, "", "")),
+            (
+                ["git", "rev-list", "--parents", "-n", "1", MAIN_SHA],
+                (0, f"{MAIN_SHA} {HEAD_SHA} {PARENT_SHA}\n", ""),
+            ),
             (["git", "tag", "--list", VERSION], (0, "", "")),
             (
                 ["git", "ls-remote", "--tags", "origin", f"refs/tags/{VERSION}"],
@@ -683,6 +689,15 @@ class PublishRefusalTests(ReleaseTestCase):
         )
         self.assertRefused("is not on origin/main", lambda: self.run_publish(runner))
 
+    def test_refuses_commit_that_is_not_a_merge_commit(self) -> None:
+        runner = publish_runner().on(
+            ["git", "rev-list", "--parents", "-n", "1", MAIN_SHA],
+            (0, f"{MAIN_SHA} {HEAD_SHA}\n", ""),
+        )
+        self.assertRefused(
+            "expected a merge commit \\(2 parents\\)", lambda: self.run_publish(runner)
+        )
+
     def test_refuses_local_tag(self) -> None:
         runner = publish_runner().on(
             ["git", "tag", "--list", VERSION], (0, VERSION + "\n", "")
@@ -856,6 +871,15 @@ class PublishBehaviorTests(ReleaseTestCase):
         message = str(caught.exception)
         self.assertIn(f"tag {VERSION} is pushed at {MAIN_SHA}", message)
         self.assertIn(f"gh release create {VERSION} --verify-tag", message)
+
+
+class RunnerTests(unittest.TestCase):
+    def test_timeout_returns_clear_message(self) -> None:
+        runner = release.Runner(Path.cwd(), timeout=0.2)
+        result = runner.run([sys.executable, "-c", "import time; time.sleep(5)"])
+        self.assertEqual(result.code, 124)
+        self.assertIn("command timed out after 0.2s", result.err)
+        self.assertIn("time.sleep(5)", result.err)
 
 
 class MainTests(unittest.TestCase):

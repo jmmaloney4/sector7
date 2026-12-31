@@ -13,14 +13,15 @@ Interface
       branch release-tool/<version>, moves Unreleased under
       "## [<version>] - <date>", commits, pushes and opens the pull request.
   publish --version v0.N.P --commit SHA [--check NAME] [--apply]
-      Refuses unless the tree is clean, SHA is on origin/main with the check
-      green, the tag exists neither locally nor on origin, and CHANGELOG.md at
-      SHA has an empty Unreleased and a non-empty <version> section. Dry run
-      fetches origin refs and prints every action, creating nothing. --apply
-      creates the annotated tag at SHA, pushes it, and creates the GitHub
-      release "Release N" from the section notes.
+      Refuses unless the tree is clean, SHA is a merge commit (2 parents) on
+      origin/main with the check green, the tag exists neither locally nor on
+      origin, and CHANGELOG.md at SHA has an empty Unreleased and a non-empty
+      <version> section. Dry run fetches origin refs and prints every action,
+      creating nothing. --apply creates the annotated tag at SHA, pushes it,
+      and creates the GitHub release "Release N" from the section notes.
 
-Exit 0 on success, 1 on a refusal, 2 on a usage error.
+Each subprocess times out after 60 seconds. Exit 0 on success, 1 on a refusal,
+2 on a usage error.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from pathlib import Path
 from typing import Protocol
 
 DEFAULT_CHECK = "nix / ✅ nix gate"
+COMMAND_TIMEOUT_SECONDS = 60
 VERSION_RE = re.compile(r"^v0\.([1-9]\d*)\.(0|[1-9]\d*)$", re.ASCII)
 HEADING_RE = re.compile(r"^## \[(?P<name>[^\]]+)\].*$")
 ORIGIN_RE = re.compile(r"github\.com[:/](?P<slug>[^/\s]+/[^/\s]+?)(?:\.git)?/?$")
@@ -59,16 +61,36 @@ class CommandRunner(Protocol):
 
 
 class Runner:
-    """Run commands in the target repository."""
+    """Run commands in the target repository with a timeout."""
 
-    def __init__(self, cwd: Path):
+    def __init__(self, cwd: Path, timeout: float = COMMAND_TIMEOUT_SECONDS):
         self.cwd = cwd
+        self.timeout = timeout
 
     def run(self, argv: list[str]) -> Result:
-        proc = subprocess.run(
-            argv, cwd=self.cwd, text=True, capture_output=True, check=False
-        )
+        try:
+            proc = subprocess.run(
+                argv,
+                cwd=self.cwd,
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=self.timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            out = _as_text(exc.stdout)
+            err = _as_text(exc.stderr)
+            message = f"command timed out after {self.timeout:g}s: {shlex.join(argv)}"
+            return Result(124, out, f"{err.rstrip()}\n{message}".strip())
         return Result(proc.returncode, proc.stdout, proc.stderr)
+
+
+def _as_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode(errors="replace")
+    return value
 
 
 def validate_version(version: str) -> tuple[int, int]:
@@ -182,7 +204,9 @@ def _redact_url(url: str) -> str:
 def repo_slug(runner: CommandRunner) -> str:
     result = runner.run(["git", "remote", "get-url", "origin"])
     if result.code != 0:
-        raise Refusal("origin remote is missing")
+        raise Refusal(
+            f"origin remote is missing: {result.err.strip() or result.out.strip()}"
+        )
     url = result.out.strip()
     match = ORIGIN_RE.search(url)
     if match is None:
@@ -195,7 +219,10 @@ def repo_slug(runner: CommandRunner) -> str:
 def resolve_commit(runner: CommandRunner, revision: str) -> str:
     result = runner.run(["git", "rev-parse", "--verify", f"{revision}^{{commit}}"])
     if result.code != 0:
-        raise Refusal(f"{revision!r} is not a commit in this repository")
+        raise Refusal(
+            f"{revision!r} is not a commit in this repository: "
+            f"{result.err.strip() or result.out.strip()}"
+        )
     return result.out.strip()
 
 
@@ -236,6 +263,23 @@ def check_on_main(runner: CommandRunner, commit: str, origin_main: str) -> None:
         )
 
 
+def check_merge_commit(runner: CommandRunner, commit: str) -> None:
+    result = runner.run(["git", "rev-list", "--parents", "-n", "1", commit])
+    if result.code != 0:
+        raise Refusal(
+            f"cannot read parents of {commit}: {result.err.strip() or result.out.strip()}"
+        )
+    parts = result.out.split()
+    if not parts or parts[0] != commit:
+        raise Refusal(f"cannot read parents of {commit}")
+    parents = len(parts) - 1
+    if parents != 2:
+        raise Refusal(
+            f"commit {commit} has {parents} parent(s); expected a merge commit "
+            "(2 parents). Pass the pull request's merge commit."
+        )
+
+
 def check_ci(runner: CommandRunner, slug: str, commit: str, name: str) -> None:
     result = runner.run(
         [
@@ -263,13 +307,18 @@ def check_ci(runner: CommandRunner, slug: str, commit: str, name: str) -> None:
     ]
     matches = [run for run in runs if run.get("name") == name]
     if not matches:
-        raise Refusal(f"CI check {name!r} is missing on {commit}")
+        raise Refusal(
+            f"CI check {name!r} is missing on {commit}; wait for it to run and try again"
+        )
     # Check-run ids are monotonic, and a queued rerun can report null
     # timestamps; ordering by time would let an older completed run win.
     latest = max(matches, key=lambda run: run.get("id", 0))
     status = latest.get("status") or "unknown"
     if status != "completed":
-        raise Refusal(f"CI check {name!r} on {commit} is {status}, not completed")
+        raise Refusal(
+            f"CI check {name!r} on {commit} is {status}, not completed; "
+            "wait for it to finish and run again"
+        )
     conclusion = latest.get("conclusion")
     if conclusion != "success":
         raise Refusal(
@@ -445,12 +494,16 @@ def publish(
     origin_main = resolve_commit(runner, "origin/main")
     sha = resolve_commit(runner, commit)
     check_on_main(runner, sha, origin_main)
+    check_merge_commit(runner, sha)
     check_tag_absent(runner, version)
     slug = repo_slug(runner)
     check_ci(runner, slug, sha, check)
     shown = runner.run(["git", "show", f"{sha}:CHANGELOG.md"])
     if shown.code != 0:
-        raise Refusal(f"CHANGELOG.md does not exist at {sha}")
+        raise Refusal(
+            f"CHANGELOG.md does not exist at {sha}: "
+            f"{shown.err.strip() or shown.out.strip()}"
+        )
     notes = release_notes(shown.out, version)
     title = release_title(version)
     tag_args = ["git", "tag", "-a", version, "-m", f"{title} ({version})", sha]
