@@ -486,8 +486,11 @@ class PrepareBehaviorTests(ReleaseTestCase):
         runner = prepare_runner()
         lines = self.run_prepare(runner)
         output = "\n".join(lines)
-        self.assertIn("dry run: no changes will be made", output)
-        self.assertIn("+ git fetch origin main --tags", output)
+        self.assertIn(
+            "dry run: the fetch below runs; no files, branches, tags, or releases change",
+            output,
+        )
+        self.assertIn("+ git fetch origin main", output)
         self.assertIn("+## [v0.1.0] - 2027-01-04", output)
         self.assertIn("## [Unreleased]", output)
         self.assertIn(f"+ git switch -c {BRANCH}", output)
@@ -498,8 +501,13 @@ class PrepareBehaviorTests(ReleaseTestCase):
         self.assertEqual(
             (self.repo / "CHANGELOG.md").read_text(encoding="utf-8"), CHANGELOG
         )
+        self.assertTrue(runner.ran(["git", "fetch", "origin", "main"]))
+        commands = runner.commands()
+        self.assertLess(
+            commands.index("git fetch origin main"),
+            commands.index("git rev-parse --verify origin/main^{commit}"),
+        )
         for prefix in [
-            ["git", "fetch"],
             ["git", "switch"],
             ["git", "add"],
             ["git", "commit"],
@@ -515,7 +523,7 @@ class PrepareBehaviorTests(ReleaseTestCase):
             (self.repo / "CHANGELOG.md").read_text(encoding="utf-8"), EXPECTED_MOVED
         )
         self.assertIn("write CHANGELOG.md:", lines)
-        self.assertTrue(runner.ran(["git", "fetch", "origin", "main", "--tags"]))
+        self.assertTrue(runner.ran(["git", "fetch", "origin", "main"]))
         self.assertTrue(runner.ran(["git", "switch", "-c", BRANCH]))
         self.assertTrue(runner.ran(["git", "add", "CHANGELOG.md"]))
         self.assertTrue(
@@ -528,7 +536,7 @@ class PrepareBehaviorTests(ReleaseTestCase):
             runner.ran(["gh", "pr", "create", "--base", "main", "--head", BRANCH])
         )
         order = [
-            runner.commands().index("git fetch origin main --tags"),
+            runner.commands().index("git fetch origin main"),
             runner.commands().index(f"git switch -c {BRANCH}"),
             runner.commands().index("git add CHANGELOG.md"),
             runner.commands().index("git commit -m docs(changelog): release v0.1.0"),
@@ -678,15 +686,23 @@ class PublishBehaviorTests(ReleaseTestCase):
         runner = publish_runner()
         lines = self.run_publish(runner)
         output = "\n".join(lines)
-        self.assertIn("dry run: no changes will be made", output)
-        self.assertIn("+ git fetch origin main --tags", output)
+        self.assertIn(
+            "dry run: the fetch below runs; no files, branches, tags, or releases change",
+            output,
+        )
+        self.assertIn("+ git fetch origin main", output)
         self.assertIn(f"+ git tag -a {VERSION} -m 'Release 1 (v0.1.0)'", output)
         self.assertIn(f"+ git push origin refs/tags/{VERSION}", output)
         self.assertIn(
             f"+ gh release create {VERSION} --verify-tag --title 'Release 1'", output
         )
+        self.assertTrue(runner.ran(["git", "fetch", "origin", "main"]))
+        commands = runner.commands()
+        self.assertLess(
+            commands.index("git fetch origin main"),
+            commands.index("git rev-parse --verify origin/main^{commit}"),
+        )
         for prefix in [
-            ["git", "fetch"],
             ["git", "tag", "-a"],
             ["git", "push"],
             ["gh", "release"],
@@ -696,7 +712,7 @@ class PublishBehaviorTests(ReleaseTestCase):
     def test_apply_tags_pushes_and_creates_release(self) -> None:
         runner = publish_runner()
         self.run_publish(runner, apply=True)
-        self.assertTrue(runner.ran(["git", "fetch", "origin", "main", "--tags"]))
+        self.assertTrue(runner.ran(["git", "fetch", "origin", "main"]))
         self.assertTrue(
             runner.ran(
                 ["git", "tag", "-a", VERSION, "-m", "Release 1 (v0.1.0)", MAIN_SHA]
@@ -719,7 +735,7 @@ class PublishBehaviorTests(ReleaseTestCase):
             )
         )
         order = [
-            runner.commands().index("git fetch origin main --tags"),
+            runner.commands().index("git fetch origin main"),
             runner.commands().index(
                 " ".join(
                     ["git", "tag", "-a", VERSION, "-m", "Release 1 (v0.1.0)", MAIN_SHA]

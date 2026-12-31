@@ -7,15 +7,18 @@ Interface
       locally nor on origin, the required GitHub check (default "nix / ✅ nix
       gate") is green on that commit, and CHANGELOG.md has a non-empty
       "## [Unreleased]" section and no "## [<version>]" heading. Dry run
-      (default) prints the changelog diff and every action. --apply creates
+      (default) fetches origin refs, prints the changelog diff and every
+      action, touches no working-tree files, and creates no branches,
+      commits, tags, or releases. --apply creates
       branch release-tool/<version>, moves Unreleased under
       "## [<version>] - <date>", commits, pushes and opens the pull request.
   publish --version v0.N.P --commit SHA [--check NAME] [--apply]
       Refuses unless the tree is clean, SHA is on origin/main with the check
       green, the tag exists neither locally nor on origin, and CHANGELOG.md at
       SHA has an empty Unreleased and a non-empty <version> section. Dry run
-      prints every action. --apply creates the annotated tag at SHA, pushes
-      it, and creates the GitHub release "Release N" from the section notes.
+      fetches origin refs and prints every action, creating nothing. --apply
+      creates the annotated tag at SHA, pushes it, and creates the GitHub
+      release "Release N" from the section notes.
 
 Exit 0 on success, 1 on a refusal, 2 on a usage error.
 """
@@ -300,8 +303,11 @@ def prepare(
     validate_version(version)
     validate_date(day)
     check_clean(runner)
-    if apply:
-        _action(runner, out, ["git", "fetch", "origin", "main", "--tags"], True)
+    if not apply:
+        out(
+            "dry run: the fetch below runs; no files, branches, tags, or releases change"
+        )
+    _action(runner, out, ["git", "fetch", "origin", "main"], True)
     origin_main = resolve_commit(runner, "origin/main")
     head = resolve_commit(runner, "HEAD")
     if head != origin_main:
@@ -338,9 +344,6 @@ def prepare(
         f"Moves `Unreleased` under `## [{version}] - {day}` for the {version} cut. "
         "Prepared by sector7's release tool; the changelog section is the release notes."
     )
-    if not apply:
-        out("dry run: no changes will be made")
-        out("+ git fetch origin main --tags")
     _action(runner, out, ["git", "switch", "-c", branch], apply)
     out(f"write {changelog.name}:")
     diff = difflib.unified_diff(
@@ -395,8 +398,11 @@ def publish(
 ) -> None:
     validate_version(version)
     check_clean(runner)
-    if apply:
-        _action(runner, out, ["git", "fetch", "origin", "main", "--tags"], True)
+    if not apply:
+        out(
+            "dry run: the fetch below runs; no files, branches, tags, or releases change"
+        )
+    _action(runner, out, ["git", "fetch", "origin", "main"], True)
     origin_main = resolve_commit(runner, "origin/main")
     sha = resolve_commit(runner, commit)
     check_on_main(runner, sha, origin_main)
@@ -408,9 +414,6 @@ def publish(
         raise Refusal(f"CHANGELOG.md does not exist at {sha}")
     notes = release_notes(shown.out, version)
     title = release_title(version)
-    if not apply:
-        out("dry run: no changes will be made")
-        out("+ git fetch origin main --tags")
     _action(
         runner,
         out,
