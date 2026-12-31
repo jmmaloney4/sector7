@@ -269,6 +269,10 @@ def check_ci(runner: CommandRunner, slug: str, commit: str, name: str) -> None:
         )
 
 
+def _hint(label: str, commands: list[list[str]]) -> str:
+    return "\n".join([f"{label}:"] + ["  " + shlex.join(argv) for argv in commands])
+
+
 def _action(runner: CommandRunner, out, argv: list[str], apply: bool) -> Result:
     out("+ " + shlex.join(argv))
     if not apply:
@@ -338,6 +342,22 @@ def prepare(
         f"Moves `Unreleased` under `## [{version}] - {day}` for the {version} cut. "
         "Prepared by sector7's release tool; the changelog section is the release notes."
     )
+    add_args = ["git", "add", "CHANGELOG.md"]
+    commit_args = ["git", "commit", "-m", title]
+    push_args = ["git", "push", "-u", "origin", f"HEAD:refs/heads/{branch}"]
+    pr_args = [
+        "gh",
+        "pr",
+        "create",
+        "--base",
+        "main",
+        "--head",
+        branch,
+        "--title",
+        title,
+        "--body",
+        body,
+    ]
     _action(runner, out, ["git", "switch", "-c", branch], apply)
     out(f"write {changelog.name}:")
     diff = difflib.unified_diff(
@@ -353,32 +373,48 @@ def prepare(
         out(text_diff)
     if apply:
         changelog.write_text(new_text, encoding="utf-8")
-    _action(runner, out, ["git", "add", "CHANGELOG.md"], apply)
-    _action(runner, out, ["git", "commit", "-m", title], apply)
-    _action(
-        runner,
-        out,
-        ["git", "push", "-u", "origin", f"HEAD:refs/heads/{branch}"],
-        apply,
-    )
-    pr_args = [
-        "gh",
-        "pr",
-        "create",
-        "--base",
-        "main",
-        "--head",
-        branch,
-        "--title",
-        title,
-        "--body",
-        body,
-    ]
+    try:
+        _action(runner, out, add_args, apply)
+        _action(runner, out, commit_args, apply)
+    except Refusal as exc:
+        raise Refusal(
+            f"{exc}\n"
+            + _hint(
+                f"branch {branch} exists locally; finish with",
+                [add_args, commit_args, push_args, pr_args],
+            )
+            + "\n"
+            + _hint(
+                "or clean up with",
+                [
+                    [
+                        "git",
+                        "restore",
+                        "--source=HEAD",
+                        "--staged",
+                        "--worktree",
+                        "CHANGELOG.md",
+                    ],
+                    ["git", "switch", "main"],
+                    ["git", "branch", "-D", branch],
+                ],
+            )
+        ) from None
+    try:
+        _action(runner, out, push_args, apply)
+    except Refusal as exc:
+        raise Refusal(
+            f"{exc}\n"
+            + _hint(
+                f"branch {branch} is committed locally; finish with",
+                [push_args, pr_args],
+            )
+        ) from None
     try:
         _action(runner, out, pr_args, apply)
     except Refusal as exc:
         raise Refusal(
-            f"{exc}\nbranch {branch} is pushed; finish with:\n  {shlex.join(pr_args)}"
+            f"{exc}\n" + _hint(f"branch {branch} is pushed; finish with", [pr_args])
         ) from None
 
 
@@ -409,13 +445,8 @@ def publish(
         raise Refusal(f"CHANGELOG.md does not exist at {sha}")
     notes = release_notes(shown.out, version)
     title = release_title(version)
-    _action(
-        runner,
-        out,
-        ["git", "tag", "-a", version, "-m", f"{title} ({version})", sha],
-        apply,
-    )
-    _action(runner, out, ["git", "push", "origin", f"refs/tags/{version}"], apply)
+    tag_args = ["git", "tag", "-a", version, "-m", f"{title} ({version})", sha]
+    push_args = ["git", "push", "origin", f"refs/tags/{version}"]
     release_args = [
         "gh",
         "release",
@@ -427,12 +458,23 @@ def publish(
         "--notes",
         notes,
     ]
+    _action(runner, out, tag_args, apply)
+    try:
+        _action(runner, out, push_args, apply)
+    except Refusal as exc:
+        raise Refusal(
+            f"{exc}\n"
+            + _hint(
+                f"tag {version} exists locally at {sha}; finish with",
+                [push_args, release_args],
+            )
+        ) from None
     try:
         _action(runner, out, release_args, apply)
     except Refusal as exc:
         raise Refusal(
-            f"{exc}\ntag {version} is pushed at {sha}; finish with:\n"
-            f"  {shlex.join(release_args)}"
+            f"{exc}\n"
+            + _hint(f"tag {version} is pushed at {sha}; finish with", [release_args])
         ) from None
 
 

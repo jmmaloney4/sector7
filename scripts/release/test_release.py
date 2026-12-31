@@ -555,11 +555,30 @@ class PrepareBehaviorTests(ReleaseTestCase):
         ]
         self.assertEqual(order, sorted(order))
 
-    def test_apply_refuses_when_a_command_fails(self) -> None:
+    def test_commit_failure_prints_recovery_commands(self) -> None:
         runner = prepare_runner().on(["git", "commit"], (1, "", "hook failed"))
-        self.assertRefused(
-            "command failed", lambda: self.run_prepare(runner, apply=True)
+        with self.assertRaises(release.Refusal) as caught:
+            self.run_prepare(runner, apply=True)
+        message = str(caught.exception)
+        self.assertIn("command failed", message)
+        self.assertIn(f"branch {BRANCH} exists locally", message)
+        self.assertIn("git add CHANGELOG.md", message)
+        self.assertIn("git commit -m 'docs(changelog): release v0.1.0'", message)
+        self.assertIn(f"git push -u origin HEAD:refs/heads/{BRANCH}", message)
+        self.assertIn(f"gh pr create --base main --head {BRANCH}", message)
+        self.assertIn(
+            "git restore --source=HEAD --staged --worktree CHANGELOG.md", message
         )
+        self.assertIn(f"git branch -D {BRANCH}", message)
+
+    def test_push_failure_prints_recovery_commands(self) -> None:
+        runner = prepare_runner().on(["git", "push"], (1, "", "network"))
+        with self.assertRaises(release.Refusal) as caught:
+            self.run_prepare(runner, apply=True)
+        message = str(caught.exception)
+        self.assertIn(f"branch {BRANCH} is committed locally", message)
+        self.assertIn(f"git push -u origin HEAD:refs/heads/{BRANCH}", message)
+        self.assertIn(f"gh pr create --base main --head {BRANCH}", message)
 
     def test_pr_create_failure_prints_recovery_command(self) -> None:
         runner = prepare_runner().on(["gh", "pr", "create"], (1, "", "network"))
@@ -802,6 +821,15 @@ class PublishBehaviorTests(ReleaseTestCase):
         self.assertRefused(
             "command failed", lambda: self.run_publish(runner, apply=True)
         )
+
+    def test_tag_push_failure_prints_recovery_commands(self) -> None:
+        runner = publish_runner().on(["git", "push"], (1, "", "network"))
+        with self.assertRaises(release.Refusal) as caught:
+            self.run_publish(runner, apply=True)
+        message = str(caught.exception)
+        self.assertIn(f"tag {VERSION} exists locally at {MAIN_SHA}", message)
+        self.assertIn(f"git push origin refs/tags/{VERSION}", message)
+        self.assertIn(f"gh release create {VERSION} --verify-tag", message)
 
     def test_gh_release_create_failure_prints_recovery_command(self) -> None:
         runner = publish_runner().on(["gh", "release", "create"], (1, "", "network"))
