@@ -11,6 +11,10 @@
 
 Start at the relevant subsystem and its tests/docs; avoid repeated repository-wide discovery. For Cursor Cloud environment setup, scoped validation, and handoff, consult `.cursor/CLOUD.md` alongside the existing rules below.
 
+## Validation
+
+CI runs the flake checks on the PR. Do not run a full `nix flake check` locally or on itachi; building one failing derivation to debug is fine.
+
 ## Barrel exports and package import surfaces
 
 Barrel files (`index.ts` with re-exports) are fine for internal cohesion but require intentionality about what you surface to consumers.

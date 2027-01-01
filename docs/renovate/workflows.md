@@ -85,8 +85,8 @@ nix run .#refresh-fod-hashes
 ```
 
 - **Run it** at the repository root, on the bumped branch, with no arguments
-  and no secrets. It needs a Nix that can build the flake outputs it names, so
-  on itachi take the usual flake-check slot.
+  and no secrets. It needs a Nix that can build the flake outputs it names. On
+  itachi, wrap it in `~/deploy-logs/gate-lock`.
 - **What it reads:** `.renovate/nix-hashes`, one `<file.nix> <attribute> <.#flake-output>` line per hash. Adding a hash is one line there. The
   platform's `renovate-nix-refresh` (seven ADR 031) reads the same file, so
   there is one declaration for both.

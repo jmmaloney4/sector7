@@ -12,7 +12,7 @@ Cloud-specific operating notes. Follow root `AGENTS.md` (especially workflow-cal
 
 - For Pulumi TypeScript changes, prefer targeted `pnpm --dir packages/sector7 test` / `pnpm --dir packages/sector7 build`; inspect package subpath exports and barrel guards. For Go provider work, run `go test ./...` from `provider/` (with race checking when appropriate).
 - For workflow/composite-action changes, inspect caller inputs, explicit permissions and secrets, checkout refs, and relevant local shell tests. Validate the affected paths; do not dispatch live workflows for a documentation or static check.
-- The repository-wide gates are `nix fmt -L` and `nix flake check -L`. Do not claim they passed unless they ran successfully; note any unavailable tools or blocked checks.
+- The repository-wide gates are `nix fmt -L` and the flake checks. CI runs the flake checks on the PR: do not run a full `nix flake check` locally or on itachi. Building one failing derivation to debug is fine. Do not claim a gate passed unless it ran successfully; note any unavailable tools or blocked checks.
 - Do not run `pulumi up`, deploy, push caches/images, publish packages, rotate secrets, or otherwise mutate live infrastructure without explicit task authorization. Preserve preview-only defaults and avoid unnecessary `flake.lock` changes.
 
 ## Efficient execution and handoff
